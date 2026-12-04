@@ -4,7 +4,7 @@ The **SyncVerse Unity SDK** as a UPM package (`com.syncverse.unity`, namespace `
 
 Related repos (sibling folders when checked out side by side):
 - `syncverse-samples`: the Unity project used to develop and demo this package (harness, Tanks, Player prefab).
-- `syncverse-cloud` (private): source of the server (`packages/server`, mirrored to the public `syncverse-server`) and the cloud.
+- `syncverse-server`: the open-source server (TypeScript). `syncverse-cloud` (private) uses it as a git submodule at `packages/server`.
 
 Two ways to connect: **self-hosted** (`master.Connect ("ws://host:9000")`) or **SyncVerse Cloud** (`master.ConnectCloud (appId, token)`, or `master.Connect ()` with a `Resources/SyncVerseSettings` asset).
 
@@ -68,7 +68,7 @@ SyncVerseView  Update: if IsMine, every 1/SendRate s → observables.OnSerialize
 
 ## When changing the protocol
 
-1. Edit the C# enum / codec here and the TS twin in `syncverse-cloud/packages/server/src/**`.
+1. Edit the C# enum / codec here and the TS twin in `syncverse-server/src/**`.
 2. `npm run vectors` in the server, copy `test/vectors/rooms.json` to `Tests/Editor/rooms.json`.
 3. Update **both** `CONTRACT.md` copies; bump `Protocol.Version` / `PROTOCOL_VERSION` if incompatible.
 4. `dotnet test` in `Tools~/CompileCheck`, then the editor Test Runner, then the harness in `syncverse-samples`.
