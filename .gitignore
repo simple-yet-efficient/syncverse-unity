@@ -1,0 +1,7 @@
+# dotnet compile check output
+Tools~/CompileCheck/bin/
+Tools~/CompileCheck/obj/
+.vs/
+.idea/
+.vscode/
+*.user

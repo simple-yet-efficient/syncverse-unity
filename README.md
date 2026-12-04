@@ -1,0 +1,78 @@
+# SyncVerse for Unity
+
+Multiplayer rooms for Unity games. Create or join a room, spawn networked objects, sync their state and call RPCs, against **SyncVerse Cloud** (paste an App ID) or your own [SyncVerse server](https://github.com/simple-yet-efficient/syncverse-server).
+
+- Rooms and a live lobby, room and player properties, master client handover
+- Networked objects with ownership (fixed, take over, request)
+- Smooth remote movement: transform, animator and rigidbody sync with interpolation
+- RPCs, including buffered RPCs that late joiners receive in order
+- Works on Windows, macOS, Linux, Android, iOS and WebGL
+
+Requires Unity 2021.3 or newer.
+
+## Install
+
+In Unity: **Window > Package Manager > + > Add package from git URL**, then paste
+
+```
+https://github.com/simple-yet-efficient/syncverse-unity.git#v0.2.0
+```
+
+or add it to `Packages/manifest.json`:
+
+```json
+"com.syncverse.unity": "https://github.com/simple-yet-efficient/syncverse-unity.git#v0.2.0"
+```
+
+Drop the `#v0.2.0` to follow `main`. Newtonsoft JSON (`com.unity.nuget.newtonsoft-json`) is installed with it.
+
+## Connect
+
+**SyncVerse Cloud**: open **SyncVerse > Cloud Setup**, paste your App ID, press **Test connection**. This creates `Assets/Resources/SyncVerseSettings.asset`, which `Connect ()` reads.
+
+**Your own server**: `master.Connect ("ws://localhost:9000")`.
+
+```csharp
+using SyncVerse;
+using UnityEngine;
+
+public class QuickStart : MonoBehaviour {
+    readonly SyncVerseMaster master = new SyncVerseMaster ();
+
+    void Start () {
+        master.OnConnectFailed += reason => Debug.LogError ("SyncVerse: " + reason);
+        // Creates "my-room", or joins it if it already exists (the response then carries the existing room).
+        master.OnConnected += () => master.CreateRoom ("my-room", new RoomOptions { MaxPlayers = 8 }, res => {
+            if (res.Room == null) { Debug.LogError ("SyncVerse: create failed: " + res.Status); return; }
+            var room = master.ConnectToRoom (res.Room);
+            room.OnConnected += () => room.Join ("Player" + Random.Range (1, 1000));
+            room.OnJoined += () => room.Instantiate ("Player", Vector3.zero, Quaternion.identity);
+        });
+        master.Connect (); // no URL: uses the SyncVerseSettings asset
+    }
+}
+```
+
+`Instantiate` loads the prefab from a `Resources` folder; give it a `SyncVerseView` and a `SyncTransform`.
+
+## Samples
+
+The example project (tanks, third-person movement, a test harness) is in [syncverse-samples](https://github.com/simple-yet-efficient/syncverse-samples).
+
+## Running the tests
+
+Add the package to `testables` in your project's `Packages/manifest.json`, then use **Window > General > Test Runner > EditMode**:
+
+```json
+"testables": ["com.syncverse.unity"]
+```
+
+Without the editor, `Tools~/CompileCheck` builds the package and runs the codec tests with the .NET SDK (see its README).
+
+## Protocol
+
+`CONTRACT.md` describes every message on the wire. It is identical to the copy in the server repository.
+
+## License
+
+MIT, see `LICENSE.md`. Includes [SimpleWebTransport](https://github.com/James-Frowen/SimpleWebTransport) 2.2.2 by James Frowen (MIT).

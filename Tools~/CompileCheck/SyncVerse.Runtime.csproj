@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runtime/ plus the embedded SimpleWebTransport, as one netstandard2.1 library. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>SyncVerse</AssemblyName>
+    <RootNamespace>SyncVerse</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(PackageRoot)Runtime\**\*.cs" />
+    <Compile Include="$(PackageRoot)ThirdParty\SimpleWebTransport\Runtime\**\*.cs" />
+  </ItemGroup>
+</Project>

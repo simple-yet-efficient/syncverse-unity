@@ -1,0 +1,426 @@
+# SyncVerse Wire Contract — protocol 2
+
+What goes over the socket between the server ([syncverse-server](https://github.com/simple-yet-efficient/syncverse-server), TypeScript / uWebSockets.js) and the Unity SDK ([syncverse-unity](https://github.com/simple-yet-efficient/syncverse-unity), SimpleWebTransport).
+
+**Two identical copies exist:** `syncverse-server/CONTRACT.md` and `syncverse-unity/CONTRACT.md`. Any protocol change updates both copies, both codebases, and the golden vectors (`syncverse-server/test/vectors/rooms.json`, copied to `syncverse-unity/Tests/Editor/rooms.json`) in the same change. The master server announces `protocol` in its first frame; the client refuses a mismatch. Bump `PROTOCOL_VERSION` / `Protocol.Version` on incompatible changes.
+
+Source of truth in code: `src/roomMessages/*.ts`, `src/masterMessages/*.ts` (server) and `Runtime/{Core,Master,Room}/*.cs` (syncverse-unity). If code and this file disagree, fix one of them.
+
+---
+
+## 0. Transport basics
+
+| Item | Value |
+|---|---|
+| Transport | WebSocket, `ws://`. TLS is a reverse-proxy concern (`wss://` in `PUBLIC_URL`). |
+| Master endpoint | `<PUBLIC_URL>/master` |
+| Room endpoint | `<PUBLIC_URL>/rooms/<roomId>` — handed out verbatim in `RoomInfo.server` |
+| Frame limit | `MAX_PAYLOAD`, default 64 KiB. uWS closes the socket on a bigger frame. Client `Protocol.MaxFrameSize` matches the default. |
+| Frame kind | **Everything is a binary frame**, master JSON included. The WebGL transport ignores text frames. |
+| Idle / pings | Server: `idleTimeout = 0`, no automatic pings. |
+| Compression | Disabled (frames are tiny; SimpleWebTransport never negotiates it). |
+| Query params | `/master?appId=&token=&protocol=` and `/rooms/<id>?ticket=`. Query strings because WebGL cannot set headers. Self-hosted servers ignore `appId`/`token`/`protocol`; `ticket` is required only by servers in node mode (cloud). |
+| Integers | Little-endian. |
+| Strings | UTF-8, prefixed by a **u16 byte length**. |
+| Floats | IEEE-754 single (f32), little-endian. |
+| Dictionaries | `StringDictionary` (§2.10). Deltas use an empty-string value to mean "delete". |
+
+Two encodings:
+
+* **Master** channel: JSON text inside binary frames. Low frequency.
+* **Rooms** channel: hand-rolled binary, 4-byte header. High frequency.
+
+---
+
+## 1. Master channel (`/master`) — JSON
+
+### 1.1 Handshake
+
+Right after the socket opens, the server sends:
+
+```json
+{ "type": 48, "protocol": 2, "serverVersion": "0.2.0" }
+```
+
+`type` 48 = `Welcome` (0x30). The client compares `protocol` with its own `Protocol.Version` and disconnects on mismatch (`OnConnectFailed`). The client only reports "connected" after this frame. Cloud servers add `"region": "eu"`.
+
+**Refused connections.** Refusals happen **before** the WebSocket exists: the upgrade is answered with an HTTP error, so a refused client costs the server nothing.
+
+```
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/json
+Access-Control-Allow-Origin: *
+X-SyncVerse-Error: 4
+
+{ "ok": false, "code": 4, "message": "Project connection limit (CCU) reached" }
+```
+
+`ConnectErrorCode` → HTTP status: 1 InvalidAppId 401, 2 TokenRequired 401, 3 InvalidToken 401, 4 QuotaExceeded 429, 5 OriginNotAllowed 403, 6 ProjectPaused 403, 7 RateLimited 429, 8 ProtocolMismatch 426, 9 ServiceUnavailable 503, 10 InvalidTicket 401 (rooms), 11 RoomNotFound 404 (rooms). 0 Unknown is only used in the `ok: true` body.
+
+Browsers and SimpleWebTransport do not expose the status or body of a failed upgrade, so the SDK only sees "connection failed". It then asks for the reason, once, with a plain GET to the same URL plus `/check` (scheme `ws`→`http`, `wss`→`https`, same query):
+
+* `GET <base>/master/check?appId=..&token=..&protocol=2`
+* `GET <base>/rooms/<roomId>/check?ticket=..`
+
+The check runs the same decision as the upgrade without opening a socket, taking a CCU slot or creating a room, and answers `200 {"ok":true,"code":0,"message":"ok"}` or the refusal above (CORS `*`, so WebGL builds can call it). Successful connects never call it. If the check says ok (the condition changed, or the failure was network-level), the SDK reports a generic connection failure.
+
+### 1.2 Request / response
+
+* Every client frame is one JSON object with an integer `type` and an integer `reqId`.
+* The server answers every client frame with exactly one JSON object carrying the same `reqId`. Unknown or unparseable input → `{ "type": 0, "reqId": <echoed if present> }`.
+* Lobby **events** (§1.6) have no `reqId` and can arrive at any time while subscribed.
+* Responses may arrive out of order relative to other request kinds; the client matches by `reqId`.
+
+### 1.3 Type ids (`MasterMessageType`)
+
+| Name | Value | Dir |
+|---|---|---|
+| Unknown | 0 | S→C |
+| CreateRoomRequest | 1 | C→S |
+| GetRoomDataRequest | 2 | C→S |
+| ListRoomsRequest | 3 | C→S |
+| JoinLobbyRequest | 4 | C→S |
+| LeaveLobbyRequest | 5 | C→S |
+| JoinRandomRoomRequest | 6 | C→S |
+| CreateRoomResponse | 17 (0x11) | S→C |
+| GetRoomDataResponse | 18 | S→C |
+| ListRoomsResponse | 19 | S→C |
+| JoinLobbyResponse | 20 | S→C |
+| LeaveLobbyResponse | 21 | S→C |
+| JoinRandomRoomResponse | 22 | S→C |
+| RoomCreatedEvent | 33 (0x21) | S→C lobby |
+| RoomDestroyedEvent | 34 | S→C lobby |
+| RoomModifiedEvent | 35 | S→C lobby |
+| Welcome | 48 (0x30) | S→C once |
+
+Requests are `0x00+n`, responses `0x10+n`, events `0x20+n`; request `n` pairs with response `n`.
+
+### 1.4 `RoomInfo` (JSON)
+
+```json
+{
+  "id": "room-Ab3dEf9h",
+  "name": "my room",
+  "players": 2,
+  "maxPlayers": 8,
+  "server": "ws://localhost:9000/rooms/room-Ab3dEf9h",
+  "isVisible": true,
+  "isOpen": true,
+  "publicProps": { "map": "arena" },
+  "region": "eu",
+  "ticket": "eyJ2IjoxLC...Zg.MEUCIQ..."
+}
+```
+
+* `id`: `"room-"` + 12 base64url chars (9 random bytes; globally unique in practice).
+* `region`: only from cloud servers.
+* `ticket`: only in responses to one client (`CreateRoom`, `GetRoomData`, `JoinRandomRoom`, and `DuplicatedNameError`'s `room`), never in `ListRooms` or lobby events, and only from servers that issue tickets (cloud). The client connects to `server + "?ticket=" + urlencode(ticket)`. Tickets expire after 30 s; fetch the room again (`GetRoomData`) to get a fresh one.
+* `players`: live count from the rooms server (viewers who never joined are not counted).
+* `server`: `<PUBLIC_URL>/rooms/<id>`, using the least-loaded rooms server (one today).
+* `isVisible`: listed in the lobby / `ListRooms` / `JoinRandomRoom`. `isOpen`: accepts joins.
+* `publicProps`: master-client-settable, mirrored to the lobby.
+
+### 1.5 Requests and responses
+
+**CreateRoom**
+
+```json
+// C→S
+{ "type": 1, "reqId": 7, "roomName": "my room", "maxPlayers": 8, "isVisible": true, "isOpen": true, "publicProps": { "map": "arena" } }
+// S→C
+{ "type": 17, "reqId": 7, "status": 0, "room": { ...RoomInfo } }
+```
+
+`status` (`CreateRoomResponseStatus`): 0 Success, 1 UnknownError (unused), 2 DuplicatedNameError (`room` = the existing room), 3 NoRoomsServer, 4 ServerFull (`MAX_ROOMS`), 5 InvalidName (empty / whitespace / > 64 chars), 6 RoomLimit (project's concurrent-room limit, cloud), 7 NotAllowed (token restricted to another room). `maxPlayers` is additionally clamped by the project plan's room size in the cloud. `roomName` is trimmed. `maxPlayers` missing or ≤ 0 → 32; always clamped to `MAX_PLAYERS_PER_ROOM`. `publicProps` values that are not strings are dropped. The room is joinable when the response arrives (self-host: it already exists on the rooms server; cloud: the node creates it when the first ticket holder connects) and is already announced to the lobby.
+
+**GetRoomData** — by id or name (id wins when both are present).
+
+```json
+{ "type": 2, "reqId": 8, "roomId": "room-Ab3dEf9h" }        // or "roomName": "my room"
+{ "type": 18, "reqId": 8, "status": 0, "room": { ...RoomInfo } }   // status 1 NotFound, 2 NotAllowed → no "room"
+```
+
+Hidden rooms are still found by id or name.
+
+**ListRooms** — visible rooms only.
+
+```json
+{ "type": 3, "reqId": 9 }
+{ "type": 19, "reqId": 9, "rooms": [ ...RoomInfo ] }
+```
+
+**JoinLobby / LeaveLobby**
+
+```json
+{ "type": 4, "reqId": 10 }  →  { "type": 20, "reqId": 10, "status": 0 }   // 0 Success, 1 UnknownError, 2 AlreadyJoinedError
+{ "type": 5, "reqId": 11 }  →  { "type": 21, "reqId": 11, "status": 0 }   // 0 Success, 1 UnknownError, 2 NotJoinedError
+```
+
+**JoinRandomRoom** — a random room that is visible, open and not full.
+
+```json
+{ "type": 6, "reqId": 12 }
+{ "type": 22, "reqId": 12, "status": 0, "room": { ...RoomInfo } }   // status 1 NoRoomAvailable, 2 NotAllowed (token restricted to one room)
+```
+
+### 1.6 Lobby events (subscribers of topic `"lobby"`)
+
+```json
+{ "type": 33, "room": { ...RoomInfo } }    // RoomCreatedEvent
+{ "type": 35, "room": { ...RoomInfo } }    // RoomModifiedEvent: players, publicProps, isOpen changed
+{ "type": 34, "roomId": "room-Ab3dEf9h" }  // RoomDestroyedEvent
+```
+
+`RoomCreatedEvent` is sent when the room is created (placed), before anyone joins, by every master of the project (cloud: every gateway). Visibility rules: only visible rooms generate events. A room turning invisible sends `RoomDestroyedEvent`; turning visible again sends `RoomCreatedEvent`. The client's `SyncVerseMaster.JoinLobby` first issues `ListRooms` to seed its cache, then keeps it current from these events.
+
+---
+
+## 2. Rooms channel (`/rooms/:roomId`) — binary
+
+### 2.1 Upgrade
+
+Self-hosted (`MODE=all`): the rooms server only upgrades if the room exists on it and is not destroyed; otherwise HTTP `404` with the refusal body (code 11 RoomNotFound).
+
+Cloud nodes (`MODE=node`) require `?ticket=`: an Ed25519-signed token minted by the gateway (`base64url(JSON claims).base64url(signature)`), naming this room id and node, valid 30 s. The node creates the room from the ticket's claims if it does not host it yet; a node that is draining, full or at socket capacity refuses that creation with HTTP 503 (code 9 ServiceUnavailable) and gives the room name back immediately (lobby gets `RoomDestroyedEvent`), so the client can simply create the room again and land on another node. Joining a room the node already hosts is never refused for capacity. A missing / expired / forged ticket is refused before the upgrade with HTTP 401 (code 10 InvalidTicket), a full project quota with 429 (code 4 QuotaExceeded); see §1.1 "Refused connections" and `GET /rooms/<id>/check`.
+
+### 2.2 Connection states
+
+```
+open ──► Viewer ──JoinAsPlayerRequest──► Player ──LeaveRequest / close──► gone
+```
+
+* **Viewer**: socket open, not a player. Receives every relayed frame and event. May send only `JoinAsPlayerRequest`; anything else gets `ErrorEvent(NotJoined)` and is dropped. Not counted in `players`, cannot affect the room.
+* **Player**: has a u16 id ≥ 1, counted, may own views, send RPCs, etc.
+
+### 2.3 What the server sends on open
+
+Before the client sends anything:
+
+1. `PlayerJoinedEvent` for every current player, in join order (id, name, props).
+2. The room's **buffered log** (§2.9), in order: `Instantiate` frames and buffered RPC frames, byte-exact as originally received except that header `ownerId` reflects the **current** owner after transfers.
+3. The **last state frame** (`Unreliable` or `Reliable`) of every view that ever sent one, so idle objects show their current pose instead of their spawn pose. Cached per view id; replaced by each newer frame, dropped on `Destroy` and when the owner leaves, header `ownerId` rewritten on transfer. Scene views are included.
+
+This is the late-join state sync. A client must handle these before it has an id. The Unity client instantiates remote objects, executes buffered RPCs and applies state while still a viewer.
+
+### 2.4 Header
+
+```
+0   u16  type       RoomMessageType
+2   u16  ownerId    player id of the sender / subject (0 in JoinAsPlayerRequest and ErrorEvent)
+4   ...  body
+```
+
+View messages (`0x31..0x37`):
+
+```
+0   u16  type
+2   u16  ownerId
+4   u32  viewId
+8   ...  payload
+```
+
+### 2.5 Type ids (`RoomMessageType`)
+
+| Name | Value | Dir | Body |
+|---|---|---|---|
+| JoinAsPlayerRequest | 0x01 | C→S | `string name`, `StringDictionary props` |
+| UpdateMyProps | 0x02 | C→S | `StringDictionary delta` |
+| LeaveRequest | 0x03 | C→S | — |
+| SetRoomPublicProps | 0x04 | C→S | `StringDictionary delta` (master only) |
+| SetRoomProps | 0x05 | C→S | `StringDictionary delta` (master only) |
+| TransferOwnership | 0x06 | C→S | `u32 viewId, u16 newOwnerId` |
+| RequestOwnership | 0x07 | C→S | `u32 viewId` |
+| SetRoomOptions | 0x08 | C→S | `u8 isOpen, u8 isVisible` (master only) |
+| PingRequest (server: `Ping`) | 0x09 | C→S | `u32 clientTime` (opaque; allowed before joining, `ownerId` not checked) |
+| JoinAsPlayerResponse | 0x11 | S→C | `u16 status, u16 masterClientId, u8 isOpen, u8 isVisible, StringDictionary props, StringDictionary publicProps` |
+| PongResponse (server: `Pong`) | 0x12 | S→C | `u32 clientTime` (echoed), `u32 serverTime` (server's monotonic clock in ms, wraps every ~49 days, use differences only); `ownerId` = your id or 0 |
+| PlayerJoinedEvent | 0x21 | S→C | `string name, StringDictionary props` |
+| PlayerPropsUpdatedEvent | 0x22 | S→C | `StringDictionary delta` |
+| PlayerLeftEvent | 0x23 | S→C | — |
+| RoomPublicPropsUpdatedEvent | 0x24 | S→C | `StringDictionary delta` |
+| RoomPropsUpdatedEvent | 0x25 | S→C | `StringDictionary delta` |
+| MasterClientChangedEvent | 0x26 | S→C | — (`ownerId` = new master) |
+| OwnershipChangedEvent | 0x27 | S→C | `u32 viewId, u16 previousOwnerId` (`ownerId` = new owner) |
+| RoomOptionsChangedEvent | 0x28 | S→C | `u8 isOpen, u8 isVisible` |
+| OwnershipRequestedEvent | 0x29 | S→C (owner only) | `u32 viewId` (`ownerId` = requester) |
+| ErrorEvent | 0x2a | S→C | `u16 code, string message` |
+| Instantiate | 0x31 | C→S→C | view header + `u8 ownershipMode, string prefab, f32×3 position, f32×4 rotation (x y z w), u16 dataLen, data` |
+| Destroy | 0x32 | C→S→C | view header, empty payload |
+| Unreliable | 0x33 | C→S→C | view header + opaque payload |
+| Reliable | 0x34 | C→S→C | view header + opaque payload |
+| ReliableRPC | 0x35 | C→S→C | view header + RPC body (§2.8) |
+| BufferedRPC | 0x36 | C→S→C | view header + RPC body |
+| LastBufferedRPC | 0x37 | C→S→C | view header + RPC body |
+
+Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined. `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
+
+### 2.6 Validation and errors
+
+The server never silently drops a rejected action and never disconnects for a rules violation. It answers the sender with `ErrorEvent(code, message)` and keeps the socket. The single exception: a frame that cannot be parsed (`RangeError` in the decoder) gets `ErrorEvent(InvalidMessage)` and then close code **4001** `malformed frame`.
+
+Rules, in the order the server checks them:
+
+0. `PingRequest` is answered immediately with `PongResponse` for anyone, joined or not. The Unity client sends one every `SyncVerseRoom.PingInterval` (default 2 s; `0` disables) and exposes the smoothed round trip as `SyncVerseRoom.Ping` (ms, `-1` until the first pong) plus `OnPingUpdated`.
+1. `JoinAsPlayerRequest` is always accepted for processing (§2.7).
+2. Any other frame from a viewer → `NotJoined`.
+3. Header `ownerId` must equal the sender's player id → else `InvalidMessage`.
+4. Per-message rules below.
+
+Close codes: `1000` after `LeaveRequest`, `4000` when the room is destroyed under you (empty-room TTL or closed by the operator), `4001` malformed frame, `4002` kicked by the operator (preceded by `ErrorEvent(Kicked)`). Refusals never reach a socket (HTTP errors, §1.1).
+
+Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within one second are dropped; the first dropped frame of each second is answered with `ErrorEvent(RateLimited)`. The socket stays open.
+
+### 2.7 Per-message semantics
+
+**JoinAsPlayerRequest** (`ownerId` must be 0). Server checks, in order: already joined → `AlreadyJoined`; `!isOpen` → `RoomClosed`; `players >= maxPlayers` → `RoomFull`. On success: id = next counter (from 1), first player becomes master client, `JoinAsPlayerResponse` to the joiner with the room's current `props` / `publicProps` / flags / master id, `PlayerJoinedEvent` to everyone else, lobby `RoomModifiedEvent`. On failure `JoinAsPlayerResponse` has `ownerId = 0` and still carries the room state.
+
+**UpdateMyProps** — delta merged into the sender's props; `PlayerPropsUpdatedEvent(ownerId = sender, delta)` to everyone else. No echo.
+
+**SetRoomProps / SetRoomPublicProps** — master client only (`NotMasterClient`). Delta merged; `RoomPropsUpdatedEvent` / `RoomPublicPropsUpdatedEvent` to everyone else with `ownerId` = master. Public props also push a lobby `RoomModifiedEvent`.
+
+**SetRoomOptions** — master only. `RoomOptionsChangedEvent` to everyone else; lobby `RoomModifiedEvent` (or Created/Destroyed when visibility toggles).
+
+**LeaveRequest** — server closes the socket with `1000`; the close path does the cleanup (§3).
+
+**PingRequest** — answered immediately with `PongResponse` to the sender only, even before joining (`ownerId` in the pong = the sender's player id, 0 for viewers). `clientTime` is opaque to the server and echoed untouched; `serverTime` is the server's monotonic clock (`performance.now()`) in ms as u32. The Unity SDK smooths the round trip (`Ping = 0.7·old + 0.3·new`), ignores pongs that do not match the outstanding probe, and also keeps the raw `LastRoundTrip`.
+
+**Instantiate** — `viewCreator(viewId)` (high 16 bits) must equal the sender's id (`InvalidMessage`); the id must be new (`InvalidMessage`); the buffered log must have room (`BufferLimit`). Registers the view (owner = sender, `ownershipMode` from the payload), appends the frame to the log, relays to everyone else. Server-side the payload beyond `ownershipMode` is opaque; the Unity client uses `prefab` as a `Resources` path, applies `position`/`rotation`, and exposes `data` as `SyncVerseView.InstantiationData`.
+
+**Destroy** — scene views cannot be destroyed (`OwnershipDenied`); unknown view → `UnknownView`; sender must be the owner or the master client (`NotOwner`). Unregisters the view, removes **every** log entry for that view (Instantiate and RPCs from anyone), relays to everyone else.
+
+**Unreliable / Reliable** — sender must own the view (`NotOwner`; scene views → must be master client; unknown → `UnknownView`). `Reliable` is relayed to every other connection. `Unreliable` skips receivers whose socket has backpressure (`getBufferedAmount() > 0`) — that is the whole "unreliable" semantic over TCP.
+
+**TransferOwnership** — scene view → `OwnershipDenied`; unknown view → `UnknownView`; unknown target player → `UnknownPlayer`. Allowed when the sender is the current owner, **or** the master client, **or** the view's mode is `Takeover` and `newOwnerId` is the sender. No-op if the owner is unchanged. Otherwise the server rewrites the owner (view registry and the `ownerId` header of every log entry for the view) and broadcasts `OwnershipChangedEvent` to **everyone including the sender**.
+
+**RequestOwnership** — scene view → `OwnershipDenied`; unknown → `UnknownView`; already the owner → ignored. Then by mode: `Fixed` → `OwnershipDenied`; `Takeover` → transfer to the requester immediately (same broadcast as above); `Request` → `OwnershipRequestedEvent(ownerId = requester, viewId)` to the **current owner only**, who may answer with `TransferOwnership`.
+
+**RPCs** — see §2.8.
+
+### 2.8 RPC body and arguments
+
+```
+8    u8    targets        0 Others, 1 All (server echoes to sender), 2 MasterClient, 3 Player
+[9   u16   targetPlayerId]   only when targets == 3
+     string method
+     u8    argCount
+     args: argCount × (u8 tag, payload)
+```
+
+Any player may call an RPC on any known view (instantiated or scene); unknown view → `UnknownView`. Buffered types (`BufferedRPC`, `LastBufferedRPC`) accept only targets `Others` or `All` (`InvalidTarget`) and must fit the log (`BufferLimit`). `Player` target with an unknown id → `UnknownPlayer`. `MasterClient` with no master (empty room) is dropped silently.
+
+Argument tags (`RpcArgType`), payloads use the primitive encodings above:
+
+| Tag | Type | Payload |
+|---|---|---|
+| 0 | Null | — |
+| 1 | Byte | u8 |
+| 2 | Bool | u8 |
+| 3 | Short | i16 |
+| 4 | Int | i32 |
+| 5 | Long | i64 |
+| 6 | Float | f32 |
+| 7 | Double | f64 |
+| 8 | String | u16 len + UTF-8 |
+| 9 | Vector2 | 2×f32 |
+| 10 | Vector3 | 3×f32 |
+| 11 | Quaternion | 4×f32 (x y z w) |
+| 12 | Color | 4×f32 (r g b a) |
+| 13 | ByteArray | u16 len + bytes |
+| 14 | IntArray | u16 count + i32… |
+| 15 | FloatArray | u16 count + f32… |
+| 16 | StringArray | u16 count + strings |
+| 17 | UShort | u16 |
+
+Enums are sent as Int (the receiver converts to the parameter's enum type). The server does not parse arguments.
+
+Client mapping of `RpcTarget` → (message type, wire target, local execution):
+
+| RpcTarget | Type | Wire target | Executes locally |
+|---|---|---|---|
+| All | ReliableRPC | Others | yes, immediately |
+| Others | ReliableRPC | Others | no |
+| MasterClient | ReliableRPC | MasterClient | only if you are the master (then nothing is sent) |
+| AllViaServer | ReliableRPC | All | when the echo arrives |
+| AllBuffered | BufferedRPC | Others | yes |
+| OthersBuffered | BufferedRPC | Others | no |
+| AllBufferedLast | LastBufferedRPC | Others | yes |
+| OthersBufferedLast | LastBufferedRPC | Others | no |
+| (Player p) | ReliableRPC | Player p | only if p is you (then nothing is sent) |
+
+### 2.9 Buffered log
+
+One ordered list per room. Entries: `{ ownerId, viewId, kind: instantiate | rpc, method?, frame }`. Replayed in full to every new connection on open (§2.3).
+
+| Event | Effect on the log |
+|---|---|
+| `Instantiate` | append |
+| `BufferedRPC` | append (`ownerId` = the RPC's sender) |
+| `LastBufferedRPC` | replace the entry with the same `(viewId, method)` **in place**, else append |
+| `Destroy` | remove every entry with that `viewId` |
+| `TransferOwnership` | rewrite `ownerId` (and the frame header) of that view's entries |
+| player leaves | remove every entry whose `ownerId` is that player (their views and the RPCs they sent) |
+| append beyond `BUFFER_LOG_LIMIT` | refused with `BufferLimit` |
+
+Consequence: a late joiner sees exactly the objects that still exist, owned by whoever owns them now, plus the buffered RPCs of players still present, in original order.
+
+### 2.10 `StringDictionary`
+
+```
+u16 count, then count × ( string key, string value )     // strings = u16 byte length + UTF-8
+```
+
+Empty = `00 00`. Never omitted. In deltas, an empty value deletes the key.
+
+### 2.11 View ids
+
+`u32 viewId = (creatorPlayerId << 16) | index`.
+
+* Instantiated views: creator = the instantiating player, index = that player's own counter starting at 0. Ownership can move; the creator bits never change.
+* **Scene views**: creator = 0, index = the id assigned in the Unity editor (1..65535, unique per scene). They are never instantiated or destroyed over the network and are always owned by the **master client**; ownership follows master-client changes implicitly (no `OwnershipChangedEvent`).
+
+### 2.12 View state payload (Unreliable / Reliable)
+
+The Unity client serializes every `ISyncVerseObservable` on the view's GameObject, in `GetComponents` order, into one payload with no framing between components. Both sides must have the same prefab. Built-ins:
+
+| Component | Bytes | Layout |
+|---|---|---|
+| `SyncTransform` | up to 40 | `position` (3×f32) if SyncPosition, `rotation` (4×f32 quaternion) if SyncRotation, `localScale` (3×f32) if SyncScale |
+| `SyncAnimator` | varies | per animator parameter in order: Float f32, Int i32, Bool u8; then layer weights 1..n as f32 if SyncLayerWeights |
+| `SyncRigidbody` | up to 24 | `velocity` (3×f32), `angularVelocity` (3×f32) |
+| `SyncTransformAdvanced` | up to 44 | `senderTimeMs` (u32, the sender's `SyncVerseRoom.ServerTimeMs` estimate once a Pong arrived, else its local clock), then the same position / rotation / scale fields as `SyncTransform`. Receivers buffer snapshots and render one send interval (plus 3× measured arrival jitter, adaptive) behind the newest; with a shared clock they also measure `SnapshotLatencyMs` / `VisualLatencyMs`. |
+
+Default send rate 10 Hz; `UnreliableOnChange` (default) and `Reliable` skip a tick when the bytes did not change.
+
+---
+
+## 3. Identity, ownership, lifecycle
+
+**Player ids**: u16, per room, from 1, never reused during the room's life. 0 = no player.
+
+**Master client**: the first player to join. When they leave, the next player in join order becomes master and everyone gets `MasterClientChangedEvent`. Master privileges: set room props / public props / options, transfer or destroy any view, own all scene views.
+
+**Leaving** (explicit or socket close), server side, in order: remove the player; delete the views they **currently own** and the log entries they **sent**; elect a new master if needed; `PlayerLeftEvent` to everyone; `MasterClientChangedEvent` if it changed; lobby `RoomModifiedEvent`. A view they transferred away survives. The Unity client destroys local objects owned by the leaver.
+
+**Room lifecycle**: created by the master server → joinable and in the lobby immediately (self-host: exists on the rooms server at once; cloud: the node instantiates it on the first ticketed connect, and a room nobody connects to within 30 s is removed with `RoomDestroyedEvent`, matching the empty-room timer). Empty-room timer (`EMPTY_ROOM_TTL_MS`, default 30 s) is armed on creation and re-armed whenever the last player leaves; joining disarms it. When it fires with zero players the room is destroyed: remaining sockets are closed with `4000`, the master server drops it and the lobby gets `RoomDestroyedEvent`.
+
+---
+
+## 4. Hazards to keep in mind
+
+1. `Unreliable` is "drop for slow receivers", nothing more. Ordering is still TCP ordering per connection.
+2. `LastBufferedRPC` keeps the **original position** of the replaced entry; a late joiner may see it before a `BufferedRPC` that was actually sent earlier than the latest replacement.
+3. Destroying a view drops RPCs other players buffered on it. Intended (matches PUN `RemoveRPCs`).
+4. `RpcTarget.All` executes locally before the network sees it; use `AllViaServer` when order across clients matters.
+5. Room and player props are last-writer-wins; there is no versioning.
+6. Scene view ids are assigned in the editor per scene; two scenes loaded additively may collide. Keep one shared scene or partition ids.
+7. `SyncVerseMessageInfo.Sender` is null for RPCs from a player that already left (possible during replay races).
+8. Frames above `MAX_PAYLOAD` kill the socket with no application-level error. Keep instantiation data and RPC payloads small.
+
+---
+
+## 5. Change checklist
+
+- [ ] Server: enum / codec in `src/roomMessages` or `src/masterMessages`, handler in `src/servers`, tests in `test/`.
+- [ ] `npm run vectors`; copy `test/vectors/rooms.json` to `syncverse-unity/Tests/Editor/rooms.json`.
+- [ ] Client: enum / codec in `Runtime/{Room,Master} (syncverse-unity)`, handling in `SyncVerseRoom.cs` / `SyncVerseMaster.cs`; run EditMode tests.
+- [ ] Both `CONTRACT.md` copies. Bump the protocol version if the change is not backward compatible.

@@ -1,0 +1,31 @@
+<Project>
+  <!--
+    Compiles the package and runs its EditMode tests with the .NET SDK against Unity's managed assemblies,
+    so `dotnet build` / `dotnet test` work without an editor license (CI, headless machines).
+    Point UNITY_EDITOR_PATH at <Unity install>/Editor if it is not the default below.
+    Tools~ is ignored by Unity (trailing ~), so nothing here is imported into projects.
+  -->
+  <PropertyGroup>
+    <UnityEditorPath Condition="'$(UNITY_EDITOR_PATH)' != ''">$(UNITY_EDITOR_PATH)</UnityEditorPath>
+    <UnityEditorPath Condition="'$(UnityEditorPath)' == ''">C:\Program Files\Unity\Hub\Editor\2021.3.41f1\Editor</UnityEditorPath>
+    <UnityModules>$(UnityEditorPath)\Data\Managed\UnityEngine</UnityModules>
+    <PackageRoot>$(MSBuildThisFileDirectory)..\..\</PackageRoot>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS0414;CS0168;CS0219;CS1591;NU1701</NoWarn>
+    <DefineConstants>$(DefineConstants);UNITY_EDITOR;UNITY_2021_3;UNITY_2021_3_OR_NEWER;UNITY_2021_OR_NEWER</DefineConstants>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)bin\$(MSBuildProjectName)\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Module assemblies only; the UnityEngine.dll / UnityEditor.dll facades would duplicate every type. -->
+    <Reference Include="$(UnityModules)\UnityEngine.*Module.dll;$(UnityModules)\UnityEditor.*Module.dll">
+      <Private>false</Private>
+    </Reference>
+    <!-- Same Newtonsoft.Json line as com.unity.nuget.newtonsoft-json 3.2.1. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+</Project>

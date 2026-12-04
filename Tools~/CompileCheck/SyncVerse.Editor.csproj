@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Editor/ (asmdef SyncVerse.Editor in Unity): compile check only. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>SyncVerse.Editor</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(PackageRoot)Editor\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="SyncVerse.Runtime.csproj" />
+  </ItemGroup>
+</Project>

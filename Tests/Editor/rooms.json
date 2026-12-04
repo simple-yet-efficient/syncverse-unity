@@ -1,0 +1,444 @@
+{
+  "protocol": 2,
+  "room": [
+    {
+      "name": "JoinAsPlayerRequest",
+      "hex": "010000000300426f6202000500636f6c6f7203007265640800d0bad0bbd18ed1871000d0b7d0bdd0b0d187d0b5d0bdd0b8d0b5",
+      "decoded": {
+        "type": 1,
+        "ownerId": 0,
+        "name": "Bob",
+        "props": {
+          "color": "red",
+          "ключ": "значение"
+        }
+      }
+    },
+    {
+      "name": "UpdateMyProps",
+      "hex": "0200020001000200687002003130",
+      "decoded": {
+        "type": 2,
+        "ownerId": 2,
+        "props": {
+          "hp": "10"
+        }
+      }
+    },
+    {
+      "name": "SetRoomProps",
+      "hex": "05000100010004006d6f64650300666661",
+      "decoded": {
+        "type": 5,
+        "ownerId": 1,
+        "props": {
+          "mode": "ffa"
+        }
+      }
+    },
+    {
+      "name": "SetRoomPublicProps",
+      "hex": "04000100010003006d61700000",
+      "decoded": {
+        "type": 4,
+        "ownerId": 1,
+        "props": {
+          "map": ""
+        }
+      }
+    },
+    {
+      "name": "LeaveRequest",
+      "hex": "03000200",
+      "decoded": {
+        "type": 3,
+        "ownerId": 2
+      }
+    },
+    {
+      "name": "TransferOwnership",
+      "hex": "06000200030002000500",
+      "decoded": {
+        "type": 6,
+        "ownerId": 2,
+        "viewId": 131075,
+        "newOwnerId": 5
+      }
+    },
+    {
+      "name": "RequestOwnership",
+      "hex": "0700040003000200",
+      "decoded": {
+        "type": 7,
+        "ownerId": 4,
+        "viewId": 131075
+      }
+    },
+    {
+      "name": "SetRoomOptions",
+      "hex": "080001000001",
+      "decoded": {
+        "type": 8,
+        "ownerId": 1,
+        "isOpen": false,
+        "isVisible": true
+      }
+    },
+    {
+      "name": "Ping",
+      "hex": "0900000000286bee",
+      "decoded": {
+        "type": 9,
+        "ownerId": 0,
+        "clientTime": 4000000000
+      }
+    },
+    {
+      "name": "Pong",
+      "hex": "1200020000286bee40e20100",
+      "decoded": {
+        "type": 18,
+        "ownerId": 2,
+        "clientTime": 4000000000,
+        "serverTime": 123456
+      }
+    },
+    {
+      "name": "JoinAsPlayerResponse",
+      "hex": "11000700000001000100010004006d6f64650300666661010003006d617005006172656e61",
+      "decoded": {
+        "type": 17,
+        "ownerId": 7,
+        "status": 0,
+        "masterClientId": 1,
+        "isOpen": true,
+        "isVisible": false,
+        "props": {
+          "mode": "ffa"
+        },
+        "publicProps": {
+          "map": "arena"
+        }
+      }
+    },
+    {
+      "name": "JoinAsPlayerResponse.RoomFull",
+      "hex": "1100000002000100010100000000",
+      "decoded": {
+        "type": 17,
+        "ownerId": 0,
+        "status": 2,
+        "masterClientId": 1,
+        "isOpen": true,
+        "isVisible": true,
+        "props": {},
+        "publicProps": {}
+      }
+    },
+    {
+      "name": "PlayerJoinedEvent",
+      "hex": "210003000300416e6e02000500636f6c6f7203007265640800d0bad0bbd18ed1871000d0b7d0bdd0b0d187d0b5d0bdd0b8d0b5",
+      "decoded": {
+        "type": 33,
+        "ownerId": 3,
+        "name": "Ann",
+        "props": {
+          "color": "red",
+          "ключ": "значение"
+        }
+      }
+    },
+    {
+      "name": "PlayerPropsUpdatedEvent",
+      "hex": "22000300010002006870010039",
+      "decoded": {
+        "type": 34,
+        "ownerId": 3,
+        "props": {
+          "hp": "9"
+        }
+      }
+    },
+    {
+      "name": "PlayerLeftEvent",
+      "hex": "23000300",
+      "decoded": {
+        "type": 35,
+        "ownerId": 3
+      }
+    },
+    {
+      "name": "RoomPublicPropsUpdatedEvent",
+      "hex": "24000100010003006d617002006d32",
+      "decoded": {
+        "type": 36,
+        "ownerId": 1,
+        "props": {
+          "map": "m2"
+        }
+      }
+    },
+    {
+      "name": "RoomPropsUpdatedEvent",
+      "hex": "25000100010004006d6f6465030074646d",
+      "decoded": {
+        "type": 37,
+        "ownerId": 1,
+        "props": {
+          "mode": "tdm"
+        }
+      }
+    },
+    {
+      "name": "MasterClientChangedEvent",
+      "hex": "26000900",
+      "decoded": {
+        "type": 38,
+        "ownerId": 9
+      }
+    },
+    {
+      "name": "OwnershipChangedEvent",
+      "hex": "27000500030002000200",
+      "decoded": {
+        "type": 39,
+        "ownerId": 5,
+        "viewId": 131075,
+        "previousOwnerId": 2
+      }
+    },
+    {
+      "name": "RoomOptionsChangedEvent",
+      "hex": "280001000100",
+      "decoded": {
+        "type": 40,
+        "ownerId": 1,
+        "isOpen": true,
+        "isVisible": false
+      }
+    },
+    {
+      "name": "OwnershipRequestedEvent",
+      "hex": "2900040003000200",
+      "decoded": {
+        "type": 41,
+        "ownerId": 4,
+        "viewId": 131075
+      }
+    },
+    {
+      "name": "ErrorEvent",
+      "hex": "2a00000003001e004f6e6c7920746865206f776e65722063616e2073796e6320612076696577",
+      "decoded": {
+        "type": 42,
+        "ownerId": 0,
+        "code": 3,
+        "message": "Only the owner can sync a view"
+      }
+    },
+    {
+      "name": "Instantiate",
+      "hex": "3100020003000200010600506c617965720000c03f000010c00000003f000000000000003f000000000000803f02000908",
+      "decoded": {
+        "type": 49,
+        "ownerId": 2,
+        "viewId": 131075,
+        "ownershipMode": 1,
+        "prefab": "Player",
+        "position": [
+          1.5,
+          -2.25,
+          0.5
+        ],
+        "rotation": [
+          0,
+          0.5,
+          0,
+          1
+        ],
+        "data": "0908"
+      }
+    },
+    {
+      "name": "Instantiate.NoData",
+      "hex": "3100020003000200000400437562650000000000000000000000000000000000000000000000000000803f0000",
+      "decoded": {
+        "type": 49,
+        "ownerId": 2,
+        "viewId": 131075,
+        "ownershipMode": 0,
+        "prefab": "Cube",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "data": ""
+      }
+    },
+    {
+      "name": "Destroy",
+      "hex": "3200020003000200",
+      "decoded": {
+        "type": 50,
+        "ownerId": 2,
+        "viewId": 131075
+      }
+    },
+    {
+      "name": "Unreliable",
+      "hex": "3300020003000200010203",
+      "decoded": {
+        "type": 51,
+        "ownerId": 2,
+        "viewId": 131075,
+        "payload": "010203"
+      }
+    },
+    {
+      "name": "Reliable",
+      "hex": "34000200030002000405",
+      "decoded": {
+        "type": 52,
+        "ownerId": 2,
+        "viewId": 131075,
+        "payload": "0405"
+      }
+    },
+    {
+      "name": "ReliableRPC.Others",
+      "hex": "350002000300020000030053617902042a0000000802006869",
+      "decoded": {
+        "type": 53,
+        "ownerId": 2,
+        "viewId": 131075,
+        "targets": 0,
+        "targetPlayerId": 0,
+        "method": "Say",
+        "args": "02042a0000000802006869",
+        "argValues": [
+          42,
+          "hi"
+        ]
+      }
+    },
+    {
+      "name": "ReliableRPC.Player",
+      "hex": "350002000300020003030007005768697370657202042a0000000802006869",
+      "decoded": {
+        "type": 53,
+        "ownerId": 2,
+        "viewId": 131075,
+        "targets": 3,
+        "targetPlayerId": 3,
+        "method": "Whisper",
+        "args": "02042a0000000802006869",
+        "argValues": [
+          42,
+          "hi"
+        ]
+      }
+    },
+    {
+      "name": "BufferedRPC",
+      "hex": "3600020003000200010500537061776e00",
+      "decoded": {
+        "type": 54,
+        "ownerId": 2,
+        "viewId": 131075,
+        "targets": 1,
+        "targetPlayerId": 0,
+        "method": "Spawn",
+        "args": "00",
+        "argValues": []
+      }
+    },
+    {
+      "name": "LastBufferedRPC",
+      "hex": "3700020003000200000500436f6c6f7200",
+      "decoded": {
+        "type": 55,
+        "ownerId": 2,
+        "viewId": 131075,
+        "targets": 0,
+        "targetPlayerId": 0,
+        "method": "Color",
+        "args": "00",
+        "argValues": []
+      }
+    }
+  ],
+  "master": [
+    {
+      "name": "Welcome",
+      "json": {
+        "type": 48,
+        "protocol": 2,
+        "serverVersion": "0.1.0"
+      }
+    },
+    {
+      "name": "CreateRoomRequest",
+      "json": {
+        "type": 1,
+        "reqId": 1,
+        "roomName": "Alpha",
+        "maxPlayers": 4,
+        "isVisible": true,
+        "isOpen": true,
+        "publicProps": {
+          "map": "arena"
+        }
+      }
+    },
+    {
+      "name": "CreateRoomResponse",
+      "json": {
+        "type": 17,
+        "reqId": 1,
+        "status": 0,
+        "room": {
+          "id": "room-abc123",
+          "name": "Alpha",
+          "players": 0,
+          "maxPlayers": 4,
+          "server": "ws://localhost:9000/rooms/room-abc123",
+          "isVisible": true,
+          "isOpen": true,
+          "publicProps": {
+            "map": "arena"
+          }
+        }
+      }
+    },
+    {
+      "name": "GetRoomDataRequest",
+      "json": {
+        "type": 2,
+        "reqId": 2,
+        "roomId": "room-abc123"
+      }
+    },
+    {
+      "name": "ListRoomsResponse",
+      "json": {
+        "type": 19,
+        "reqId": 3,
+        "rooms": []
+      }
+    },
+    {
+      "name": "RoomDestroyedEvent",
+      "json": {
+        "type": 34,
+        "roomId": "room-abc123"
+      }
+    }
+  ]
+}
