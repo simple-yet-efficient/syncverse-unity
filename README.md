@@ -28,7 +28,7 @@ Drop the `#v0.2.0` to follow `main`. Newtonsoft JSON (`com.unity.nuget.newtonsof
 
 ## Connect
 
-**SyncVerse Cloud**: open **SyncVerse > Cloud Setup**, paste your App ID, press **Test connection**. This creates `Assets/Resources/SyncVerseSettings.asset`, which `Connect ()` reads.
+**SyncVerse Cloud**: open **SyncVerse > Cloud Setup**, paste your App ID, press **Test connection** (to try the hosted test server, see [below](#try-the-hosted-test-server)). This creates `Assets/Resources/SyncVerseSettings.asset`, which `Connect ()` reads.
 
 **Your own server**: `master.Connect ("ws://localhost:9000")`.
 
@@ -54,6 +54,27 @@ public class QuickStart : MonoBehaviour {
 ```
 
 `Instantiate` loads the prefab from a `Resources` folder; give it a `SyncVerseView` and a `SyncTransform`.
+
+## Try the hosted test server
+
+There is a hosted SyncVerse Cloud test server you can use right now, no server to run. The domain is temporary and will change; this table is the place to update when it does.
+
+| What | Where |
+|---|---|
+| Sign up / dashboard | https://syncverse.aqaddoura.com/login (email magic link; new accounts are on the Free plan) |
+| Docs | https://syncverse.aqaddoura.com/docs |
+| Cloud URL (gateway) | `wss://syncverse.aqaddoura.com` |
+
+1. Sign up at the dashboard link and create a project.
+2. On the project's **Overview** page, copy the **App ID** (`sv_app_...`).
+3. In Unity open **SyncVerse > Cloud Setup**. Press **Create settings asset** if there is none, set **Mode** to `Cloud`, paste the App ID and set **Cloud URL** to `wss://syncverse.aqaddoura.com`.
+   On `main` that is already the default (`SyncVerseSettings.DefaultCloudUrl`). The `v0.2.0` tag still defaults to the dead placeholder `wss://connect.syncverse.example`, so set it by hand there.
+4. Press **Test connection**. It should report `Connected: server ..., protocol 2`. An unknown App ID is refused with `InvalidAppId`.
+5. Press Play with the `QuickStart` script above. `master.Connect ()` reads the settings asset and opens `wss://syncverse.aqaddoura.com/master?appId=...`. Rooms come back from `CreateRoom` / `JoinRoom` as `wss://syncverse.aqaddoura.com/rooms/<roomId>`; `ConnectToRoom` uses that URL, so never hard-code a room id or room URL.
+
+Without the settings asset, pass the values in code: `master.ConnectCloud ("sv_app_...", null, "wss://syncverse.aqaddoura.com")`.
+
+Free plan limits on the test server: 2 projects per account, 20 concurrent connections per project (a lobby socket and a room socket each count), 16 players per room, 10 open rooms per project. The server runs in the EU (DigitalOcean, Frankfurt). Details: https://syncverse.aqaddoura.com/docs/limits
 
 ## Samples
 

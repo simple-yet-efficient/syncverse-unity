@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `SyncVerseSettings.DefaultCloudUrl` is now the hosted test server, `wss://syncverse.aqaddoura.com` (it was the placeholder `wss://connect.syncverse.example`). New settings assets and `ConnectCloud` without a URL use it. Existing assets keep their stored `CloudUrl`.
+- README: "Try the hosted test server" quickstart.
+
 ## 0.2.0
 
 First public release of the SyncVerse Unity package. Speaks wire protocol 2 (see `CONTRACT.md`).

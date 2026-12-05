@@ -18,10 +18,10 @@ namespace SyncVerse {
         public const string ResourcePath = "SyncVerseSettings";
         public const string AppIdPrefix = "sv_app_";
         /// <summary>
-        /// Placeholder: the cloud domain is not chosen yet. Set the real gateway URL here (and in your settings asset)
-        /// once it exists, e.g. wss://connect.&lt;domain&gt;.
+        /// Gateway of the hosted SyncVerse test server (EU, Frankfurt). The domain is temporary: when it moves, change it
+        /// here and in existing settings assets (their CloudUrl field keeps the value they were created with).
         /// </summary>
-        public const string DefaultCloudUrl = "wss://connect.syncverse.example";
+        public const string DefaultCloudUrl = "wss://syncverse.aqaddoura.com";
         public const string DefaultServerUrl = "ws://localhost:9000";
 
         public SyncVerseConnectMode Mode = SyncVerseConnectMode.Cloud;
