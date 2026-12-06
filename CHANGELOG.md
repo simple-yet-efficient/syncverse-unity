@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+Additive; still wire protocol 2 and compatible with servers that do not know the new message.
+
+- Voice grants for SyncVerse Voice Pro: `SyncVerseRoom.RequestVoiceGrant (Action<string> onResult, float timeoutSeconds = 3)` sends `VoiceGrantRequest` (0x0A) and returns the node-signed grant from `VoiceGrantResponse` (0x13), or null when the server issues none (`VoiceGrantStatus.Unavailable`, an older server answering `ErrorEvent(InvalidMessage)`, not joined, disconnect, timeout). The voice token endpoint takes the grant instead of the room ticket, so the voice player id comes from signed data.
+- New message classes `VoiceGrantRequest` / `VoiceGrantResponse`, enum `VoiceGrantStatus`; golden vectors and `CONTRACT.md` updated.
+
 ## 0.2.1
 
 - `SyncVerseSettings.DefaultCloudUrl` is now the hosted test server, `wss://syncverse.aqaddoura.com` (it was the placeholder `wss://connect.syncverse.example`). New settings assets and `ConnectCloud` without a URL use it. Existing assets keep their stored `CloudUrl`.

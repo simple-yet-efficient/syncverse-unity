@@ -73,6 +73,16 @@ namespace SyncVerse {
         /// <summary>Local monotonic clock in ms (u32, wraps).</summary>
         public static uint NowMs => (uint) (Time.realtimeSinceStartupAsDouble * 1000.0);
 
+        // ---- voice grants ----------------------------------------------------------
+
+        sealed class PendingVoiceGrant {
+            public Action<string> Callback;
+            public float Deadline;
+        }
+
+        readonly Dictionary<uint, PendingVoiceGrant> voiceGrants = new Dictionary<uint, PendingVoiceGrant> ();
+        uint nextVoiceGrantId;
+
         // ---- events ----------------------------------------------------------------
 
         public event Action OnConnected;
@@ -219,6 +229,7 @@ namespace SyncVerse {
             HasServerTime = false;
             LastRoundTrip = -1;
             pingInFlight = false;
+            FailVoiceGrants ();
             // Remote objects die with the connection; ours stay so the game can decide.
             foreach (var view in new List<SyncVerseView> (views.Values)) {
                 if (view == null) continue;
@@ -246,6 +257,7 @@ namespace SyncVerse {
         }
 
         void Tick () {
+            if (voiceGrants.Count > 0) ExpireVoiceGrants ();
             if (client == null || State < RoomState.Connected || PingInterval <= 0f) return;
             if (Time.realtimeSinceStartup < nextPingAt) return;
             // A lost pong should not stall the probe forever; re-arm after two intervals.
@@ -276,6 +288,63 @@ namespace SyncVerse {
                 bestRttMs = Mathf.Min (rtt, bestRttMs + 1);
             }
             OnPingUpdated?.Invoke (Ping);
+        }
+
+        /// <summary>
+        /// Asks the room server for a voice grant: a short-lived (~30 s), single-use credential signed by the node that
+        /// proves this player is in this room. SyncVerse Voice Pro exchanges it for a voice token. Joined players only.
+        /// <paramref name="onResult"/> runs once on the main thread with the grant, or with null when the server issues
+        /// none (Unavailable, an older server answering InvalidMessage, not joined, disconnected) or does not answer
+        /// within <paramref name="timeoutSeconds"/>. Never cache a grant: ask again whenever you need a new one.
+        /// </summary>
+        public void RequestVoiceGrant (Action<string> onResult, float timeoutSeconds = 3f) {
+            if (onResult == null) throw new ArgumentNullException (nameof (onResult));
+            if (client == null || State != RoomState.Joined) {
+                SyncVerseLog.Warning ("Room: RequestVoiceGrant requires being joined");
+                onResult (null);
+                return;
+            }
+            uint id = ++nextVoiceGrantId;
+            if (id == 0) id = ++nextVoiceGrantId;
+            voiceGrants[id] = new PendingVoiceGrant { Callback = onResult, Deadline = Time.realtimeSinceStartup + Mathf.Max (0.1f, timeoutSeconds) };
+            Send (VoiceGrantRequest.Encode (LocalPlayer.Id, id));
+        }
+
+        void HandleVoiceGrant (VoiceGrantResponse res) {
+            if (!voiceGrants.TryGetValue (res.RequestId, out var pending)) return;
+            voiceGrants.Remove (res.RequestId);
+            bool ok = res.Status == VoiceGrantStatus.Ok && !string.IsNullOrEmpty (res.Grant);
+            if (!ok) SyncVerseLog.Info ($"Room: no voice grant ({res.Status})");
+            pending.Callback (ok ? res.Grant : null);
+        }
+
+        void ExpireVoiceGrants () {
+            float now = Time.realtimeSinceStartup;
+            List<uint> expired = null;
+            foreach (var pair in voiceGrants) if (now >= pair.Value.Deadline) (expired ??= new List<uint> ()).Add (pair.Key);
+            if (expired == null) return;
+            foreach (var id in expired) {
+                var pending = voiceGrants[id];
+                voiceGrants.Remove (id);
+                SyncVerseLog.Info ("Room: voice grant request timed out");
+                InvokeVoiceGrant (pending, null);
+            }
+        }
+
+        /// <summary>Answers every outstanding grant request with null (disconnect, or a server that does not know the message).</summary>
+        void FailVoiceGrants () {
+            if (voiceGrants.Count == 0) return;
+            var all = new List<PendingVoiceGrant> (voiceGrants.Values);
+            voiceGrants.Clear ();
+            foreach (var pending in all) InvokeVoiceGrant (pending, null);
+        }
+
+        static void InvokeVoiceGrant (PendingVoiceGrant pending, string grant) {
+            try {
+                pending.Callback (grant);
+            } catch (Exception ex) {
+                Debug.LogException (ex);
+            }
         }
 
         bool RequireJoined (string what) {
@@ -475,6 +544,7 @@ namespace SyncVerse {
         void Dispatch (RoomMessage msg) {
             switch (msg) {
                 case PongResponse pong: HandlePong (pong); return;
+                case VoiceGrantResponse grant: HandleVoiceGrant (grant); return;
                 case JoinAsPlayerResponse res: HandleJoinResponse (res); return;
                 case PlayerJoinedEvent e: HandlePlayerJoined (e); return;
                 case PlayerLeftEvent e: HandlePlayerLeft (e); return;
@@ -502,6 +572,14 @@ namespace SyncVerse {
         }
 
         void HandleError (ErrorEvent e) {
+            // Errors carry no request id. While a voice grant is outstanding, InvalidMessage ("Unknown message type 10"
+            // from a server without voice grants) or NotJoined answers it: resolve with null so the caller falls back.
+            if (voiceGrants.Count > 0 && (e.Code == RoomErrorCode.InvalidMessage || e.Code == RoomErrorCode.NotJoined)) {
+                SyncVerseLog.Info ($"Room: no voice grant ({e.Code}: {e.Message})");
+                FailVoiceGrants ();
+                OnError?.Invoke (e.Code, e.Message);
+                return;
+            }
             switch (e.Code) {
                 case RoomErrorCode.Kicked:
                     LastError = e.Code;
