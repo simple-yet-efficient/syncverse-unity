@@ -18,10 +18,10 @@ namespace SyncVerse {
         public const string ResourcePath = "SyncVerseSettings";
         public const string AppIdPrefix = "sv_app_";
         /// <summary>
-        /// Gateway of the hosted SyncVerse test server (EU, Frankfurt). The domain is temporary: when it moves, change it
+        /// Gateway of the hosted SyncVerse test server (EU, Frankfurt). The old host wss://syncverse.aqaddoura.com still works; when the URL moves, change it
         /// here and in existing settings assets (their CloudUrl field keeps the value they were created with).
         /// </summary>
-        public const string DefaultCloudUrl = "wss://syncverse.aqaddoura.com";
+        public const string DefaultCloudUrl = "wss://realtime.syncverse.online";
         public const string DefaultServerUrl = "ws://localhost:9000";
 
         public SyncVerseConnectMode Mode = SyncVerseConnectMode.Cloud;

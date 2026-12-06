@@ -57,11 +57,11 @@ public class QuickStart : MonoBehaviour {
 
 ## Try the hosted test server
 
-1. Sign up at https://syncverse.aqaddoura.com/login (free), create a project and copy its App ID from **Overview**.
-2. **SyncVerse > Cloud Setup**: Mode `Cloud`, paste the App ID, Cloud URL `wss://syncverse.aqaddoura.com` (the default on `main`; `v0.2.0` still has a dead placeholder, so set it there), **Test connection**.
-3. Press Play with the `QuickStart` above. Room URLs (`wss://syncverse.aqaddoura.com/rooms/<id>`) come from `CreateRoom` / `JoinRoom`; never hard-code them.
+1. Sign up at https://syncverse.online/login (free), create a project and copy its App ID from **Overview**.
+2. **SyncVerse > Cloud Setup**: Mode `Cloud`, paste the App ID, Cloud URL `wss://realtime.syncverse.online` (the default on `main`; `v0.2.0` still has a dead placeholder, so set it there), **Test connection**.
+3. Press Play with the `QuickStart` above. Room URLs (`wss://realtime.syncverse.online/rooms/<id>`) come from `CreateRoom` / `JoinRoom`; never hard-code them.
 
-Full guide, free plan limits and errors: https://syncverse.aqaddoura.com/docs. The domain is temporary.
+Full guide, free plan limits and errors: https://syncverse.online/docs. Builds shipped with the old default `wss://syncverse.aqaddoura.com` keep working: that host still serves `/master` and `/rooms/` with no redirect.
 
 ## Samples
 

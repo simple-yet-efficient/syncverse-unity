@@ -53,7 +53,7 @@ SyncVerseView  Update: if IsMine, every 1/SendRate s → observables.OnSerialize
 
 ## Cloud (protocol 2)
 
-- `ConnectCloud (appId, token = null, cloudUrl = null, region = null)` → `wss://<cloud>/master?appId=..&token=..&region=..&protocol=2`. Default `CloudUrl` (`SyncVerseSettings.DefaultCloudUrl`) is the hosted test server `wss://syncverse.aqaddoura.com`; the domain is temporary, so that constant is the one place to change. v0.2.0 still has the dead placeholder `wss://connect.syncverse.example`.
+- `ConnectCloud (appId, token = null, cloudUrl = null, region = null)` → `wss://<cloud>/master?appId=..&token=..&region=..&protocol=2`. Default `CloudUrl` (`SyncVerseSettings.DefaultCloudUrl`) is the hosted test server `wss://realtime.syncverse.online` (the old `wss://syncverse.aqaddoura.com` keeps serving shipped builds); that constant is the one place to change. v0.2.0 still has the dead placeholder `wss://connect.syncverse.example`.
 - Refusals are HTTP errors before the upgrade. After a failed handshake the SDK asks `GET <same URL>/check` (`ConnectDiagnostics`) for `{ok, code, message}` → `LastError` + `OnConnectRejected (ConnectErrorCode, msg)` then `OnConnectFailed`. Successful connects never call /check.
 - In-room: `ErrorEvent(Kicked)` → `OnKicked` (then close 4002). `RoomErrorCode` 10–11 are reserved.
 - Room tickets expire after ~30 s: refresh with `GetRoomById` before `ConnectToRoom` if a `RoomInfo` is old.
