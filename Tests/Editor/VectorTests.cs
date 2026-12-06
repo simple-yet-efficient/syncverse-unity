@@ -123,6 +123,16 @@ namespace SyncVerse.Tests {
                     Assert.AreEqual (expected.Value<uint> ("serverTime"), m.ServerTime);
                     encoded = PongResponse.Encode (m.OwnerId, m.ClientTime, m.ServerTime);
                     break;
+                case VoiceGrantRequest m:
+                    Assert.AreEqual (expected.Value<uint> ("requestId"), m.RequestId);
+                    encoded = VoiceGrantRequest.Encode (m.OwnerId, m.RequestId);
+                    break;
+                case VoiceGrantResponse m:
+                    Assert.AreEqual (expected.Value<uint> ("requestId"), m.RequestId);
+                    Assert.AreEqual ((VoiceGrantStatus) expected.Value<int> ("status"), m.Status);
+                    Assert.AreEqual (expected.Value<string> ("grant"), m.Grant);
+                    encoded = VoiceGrantResponse.Encode (m.OwnerId, m.RequestId, m.Status, m.Grant);
+                    break;
                 case JoinAsPlayerResponse m:
                     Assert.AreEqual ((JoinAsPlayerResponseStatus) expected.Value<int> ("status"), m.Status);
                     Assert.AreEqual (expected.Value<int> ("masterClientId"), m.MasterClientId);

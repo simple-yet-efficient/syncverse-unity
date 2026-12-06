@@ -14,10 +14,13 @@ namespace SyncVerse {
         SetRoomOptions = 0x08,
         /// <summary>Round-trip probe; allowed before joining.</summary>
         PingRequest = 0x09,
+        /// <summary>Asks the room node for a short-lived signed voice grant (Voice Pro). Joined players only. Servers without it answer ErrorEvent(InvalidMessage).</summary>
+        VoiceGrantRequest = 0x0a,
 
         // server → client responses
         JoinAsPlayerResponse = 0x11,
         PongResponse = 0x12,
+        VoiceGrantResponse = 0x13,
 
         // server → client events
         PlayerJoinedEvent = 0x21,
@@ -47,6 +50,13 @@ namespace SyncVerse {
         RoomFull = 2,
         RoomClosed = 3,
         AlreadyJoined = 4,
+    }
+
+    public enum VoiceGrantStatus : byte {
+        /// <summary>The response carries a signed grant.</summary>
+        Ok = 0,
+        /// <summary>This server issues no voice grants (self-hosted, or voice not configured on the node).</summary>
+        Unavailable = 1,
     }
 
     /// <summary>Who may take a view. Scene views are always owned by the master client and behave as Fixed.</summary>

@@ -55,6 +55,8 @@ namespace SyncVerse {
                 case RoomMessageType.SetRoomOptions: return new SetRoomOptionsRequest (ownerId, s.ReadBool (), s.ReadBool ());
                 case RoomMessageType.PingRequest: return new PingRequest (ownerId, s.ReadUInt32 ());
                 case RoomMessageType.PongResponse: return new PongResponse (ownerId, s.ReadUInt32 (), s.ReadUInt32 ());
+                case RoomMessageType.VoiceGrantRequest: return new VoiceGrantRequest (ownerId, s.ReadUInt32 ());
+                case RoomMessageType.VoiceGrantResponse: return new VoiceGrantResponse (ownerId, s.ReadUInt32 (), (VoiceGrantStatus) s.ReadByte (), s.ReadString ());
 
                 case RoomMessageType.JoinAsPlayerResponse:
                     return new JoinAsPlayerResponse (ownerId, (JoinAsPlayerResponseStatus) s.ReadUInt16 (), s.ReadUInt16 (), s.ReadBool (), s.ReadBool (), StringDictionary.Read (s), StringDictionary.Read (s));
@@ -182,6 +184,39 @@ namespace SyncVerse {
             var s = BeginWrite (RoomMessageType.PongResponse, ownerId);
             s.Write (clientTime);
             s.Write (serverTime);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>Asks for a voice grant (Voice Pro). RequestId is opaque to the server and echoed in the response.</summary>
+    public sealed class VoiceGrantRequest : RoomMessage {
+        public readonly uint RequestId;
+        public VoiceGrantRequest (ushort ownerId, uint requestId) : base (RoomMessageType.VoiceGrantRequest, ownerId) { RequestId = requestId; }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, uint requestId) {
+            var s = BeginWrite (RoomMessageType.VoiceGrantRequest, ownerId);
+            s.Write (requestId);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>Answer to <see cref="VoiceGrantRequest"/>, sent only to the asking socket.</summary>
+    public sealed class VoiceGrantResponse : RoomMessage {
+        public readonly uint RequestId;
+        public readonly VoiceGrantStatus Status;
+        /// <summary>Signed grant, opaque to clients (pass it to the voice token endpoint). Empty unless Status is Ok.</summary>
+        public readonly string Grant;
+        public VoiceGrantResponse (ushort ownerId, uint requestId, VoiceGrantStatus status, string grant) : base (RoomMessageType.VoiceGrantResponse, ownerId) {
+            RequestId = requestId;
+            Status = status;
+            Grant = grant;
+        }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, uint requestId, VoiceGrantStatus status, string grant) {
+            var s = BeginWrite (RoomMessageType.VoiceGrantResponse, ownerId);
+            s.Write (requestId);
+            s.Write ((byte) status);
+            s.Write (grant ?? string.Empty);
             return s.ToArraySegment ();
         }
     }

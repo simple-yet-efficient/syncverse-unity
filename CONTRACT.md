@@ -232,8 +232,10 @@ View messages (`0x31..0x37`):
 | RequestOwnership | 0x07 | C→S | `u32 viewId` |
 | SetRoomOptions | 0x08 | C→S | `u8 isOpen, u8 isVisible` (master only) |
 | PingRequest (server: `Ping`) | 0x09 | C→S | `u32 clientTime` (opaque; allowed before joining, `ownerId` not checked) |
+| VoiceGrantRequest | 0x0a | C→S | `u32 requestId` (opaque, echoed). Joined players only. Additive (protocol stays 2) |
 | JoinAsPlayerResponse | 0x11 | S→C | `u16 status, u16 masterClientId, u8 isOpen, u8 isVisible, StringDictionary props, StringDictionary publicProps` |
 | PongResponse (server: `Pong`) | 0x12 | S→C | `u32 clientTime` (echoed), `u32 serverTime` (server's monotonic clock in ms, wraps every ~49 days, use differences only); `ownerId` = your id or 0 |
+| VoiceGrantResponse | 0x13 | S→C (asker only) | `u32 requestId` (echoed), `u8 status` (0 Ok, 1 Unavailable), `string grant` ("" unless Ok); `ownerId` = your id |
 | PlayerJoinedEvent | 0x21 | S→C | `string name, StringDictionary props` |
 | PlayerPropsUpdatedEvent | 0x22 | S→C | `StringDictionary delta` |
 | PlayerLeftEvent | 0x23 | S→C | — |
@@ -252,7 +254,7 @@ View messages (`0x31..0x37`):
 | BufferedRPC | 0x36 | C→S→C | view header + RPC body |
 | LastBufferedRPC | 0x37 | C→S→C | view header + RPC body |
 
-Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined. `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
+Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined. `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `VoiceGrantStatus` 0 Ok, 1 Unavailable. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
 
 ### 2.6 Validation and errors
 
@@ -283,6 +285,8 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
 **LeaveRequest** — server closes the socket with `1000`; the close path does the cleanup (§3).
 
 **PingRequest** — answered immediately with `PongResponse` to the sender only, even before joining (`ownerId` in the pong = the sender's player id, 0 for viewers). `clientTime` is opaque to the server and echoed untouched; `serverTime` is the server's monotonic clock (`performance.now()`) in ms as u32. The Unity SDK smooths the round trip (`Ping = 0.7·old + 0.3·new`), ignores pongs that do not match the outstanding probe, and also keeps the raw `LastRoundTrip`.
+
+**VoiceGrantRequest** — joined players only (viewers get `NotJoined`; the header `ownerId` must be the sender's id). The server answers the sender with `VoiceGrantResponse`: status `Ok` and a signed grant when it has a voice-grant key (`VOICE_GRANT_PRIVATE_KEY`, a dedicated Ed25519 key pair), else `Unavailable` with an empty grant. Older servers answer `ErrorEvent(InvalidMessage, "Unknown message type 10")` and keep the socket, so clients treat that, `Unavailable` and a ~3 s timeout the same way: no grant. The grant is `vg1.` + base64url(JSON claims) + `.` + base64url(Ed25519 signature over everything before the last dot); claims `{v:1, pid, rid, nid, pl, nm, idn?, exp, jti}` with `pl`/`nm` the node-assigned player id and name, valid 30 s. Clients treat it as opaque and hand it to the voice service (SyncVerse Cloud: `POST /api/voice/token {appId, grant}`), which checks the signature, the expiry, single use of `jti` and that the player is still in the room. Request a new grant for every new token that is not a session renewal; never cache one.
 
 **Instantiate** — `viewCreator(viewId)` (high 16 bits) must equal the sender's id (`InvalidMessage`); the id must be new (`InvalidMessage`); the buffered log must have room (`BufferLimit`). Registers the view (owner = sender, `ownershipMode` from the payload), appends the frame to the log, relays to everyone else. Server-side the payload beyond `ownershipMode` is opaque; the Unity client uses `prefab` as a `Resources` path, applies `position`/`rotation`, and exposes `data` as `SyncVerseView.InstantiationData`.
 

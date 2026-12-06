@@ -104,6 +104,26 @@
       }
     },
     {
+      "name": "VoiceGrantRequest",
+      "hex": "0a00020001286bee",
+      "decoded": {
+        "type": 10,
+        "ownerId": 2,
+        "requestId": 4000000001
+      }
+    },
+    {
+      "name": "VoiceGrantResponse",
+      "hex": "1300020001286bee000c007667312e6533302e63326c6e",
+      "decoded": {
+        "type": 19,
+        "ownerId": 2,
+        "requestId": 4000000001,
+        "status": 0,
+        "grant": "vg1.e30.c2ln"
+      }
+    },
+    {
       "name": "JoinAsPlayerResponse",
       "hex": "11000700000001000100010004006d6f64650300666661010003006d617005006172656e61",
       "decoded": {
