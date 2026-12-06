@@ -47,4 +47,4 @@ python3 release-automation/tools/make-unitypackage.py --root host --include Pack
 
 On a tag, `.github/workflows/release.yml` (when added from `release-automation/examples/syncverse-unity-release.yml`) does the same in CI.
 
-Verification done for 0.2.1 (no Unity licence on our side): structure check (every entry has a `.meta` whose GUID matches, paths match `git ls-files`, bytes identical), and a Roslyn compile of the SDK runtime and editor code taken from the unpacked package inside `unityci/editor:ubuntu-6000.3.30f1-webgl-4`. An import into a real editor is in Mohammed's checklist.
+Verification done for 0.2.1 (no Unity licence on our side): structure check (every entry has a `.meta` whose GUID matches, paths match `git ls-files`, bytes identical), and `Tools~/compile-check.sh` run inside `unityci/editor:ubuntu-6000.3.30f1-webgl-4` on the files unpacked from the `.unitypackage` alone: Runtime for WebGL, Standalone and the editor, the Editor assembly, and the 59 EditMode tests (golden vectors, streams, cloud) pass. An import into a real editor is in Mohammed's checklist.
