@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `SyncVerseSettings.DefaultCloudUrl` is now `wss://realtime.syncverse.online` (was `wss://syncverse.aqaddoura.com`, which keeps serving `/master` and `/rooms/` for shipped builds, no redirect). Website links point at https://syncverse.online.
+
 ## 0.3.0
 
 The first release after 0.2.0: 0.2.1 below was prepared but never released (no `v0.2.1` tag), so its changes ship in
