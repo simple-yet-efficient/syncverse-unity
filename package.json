@@ -1,6 +1,6 @@
 {
   "name": "com.syncverse.unity",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "displayName": "SyncVerse",
   "description": "Multiplayer rooms for Unity: lobby, networked objects with ownership, state sync with interpolation, and RPCs buffered for late joiners. Connects to SyncVerse Cloud with an App ID, or to your own open-source SyncVerse server.",
   "unity": "2021.3",
