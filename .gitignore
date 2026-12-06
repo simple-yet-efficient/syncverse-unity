@@ -5,3 +5,4 @@ Tools~/CompileCheck/obj/
 .idea/
 .vscode/
 *.user
+Tools~/out/
