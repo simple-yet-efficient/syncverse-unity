@@ -81,6 +81,15 @@ Without the editor, `Tools~/CompileCheck` builds the package and runs the codec 
 
 `CONTRACT.md` describes every message on the wire. It is identical to the copy in the server repository.
 
+## Docs and help
+
+- [Unity SDK guide](https://syncverse.online/docs/sdk-unity): install, connect, rooms, state and RPCs, chat and voice support
+- [Unity quickstart](https://syncverse.online/docs/quickstart)
+- [Choose your SDK](https://syncverse.online/docs/choose-sdk): every engine SDK side by side, with its status
+- [Troubleshooting and FAQ](https://syncverse.online/docs/troubleshooting): connection refusals, tickets, CORS and allowed origins, WebGL frames, microphone permissions, iOS and Android
+- [Report a bug](https://syncverse.online/docs/report-a-bug): where issues go and what to include
+- Add-ons: [VoiceVerse](https://voiceverse.online) (voice chat, `com.syncverse.voice`) and [ChatVerse](https://sendverse.online) (text chat, `com.syncverse.chat`)
+
 ## License
 
 MIT, see `LICENSE.md`. Includes [SimpleWebTransport](https://github.com/James-Frowen/SimpleWebTransport) 2.2.2 by James Frowen (MIT).
