@@ -67,6 +67,42 @@ Full guide, free plan limits and errors: https://syncverse.online/docs. Builds s
 
 The example project (tanks, third-person movement, a test harness) is in [syncverse-samples](https://github.com/simple-yet-efficient/syncverse-samples).
 
+## Avatars (Avaturn)
+
+Players can build a realistic avatar in an embedded creator and carry it into every room. The GLB URL travels as the
+`avatar` player prop (the same prop the SyncVerse website's live island uses), so Unity players, web visitors and any
+other client see the same avatar. Ready Player Me was the original plan; its public platform closed on 31 January 2026,
+so the creator is [Avaturn](https://avaturn.me) (free for Unity, see their docs; `demo` is their public test subdomain,
+a project gets its own at developer.avaturn.me).
+
+1. Install [glTFast](https://docs.unity3d.com/Packages/com.unity.cloud.gltfast@latest) (`com.unity.cloud.gltfast`). The
+   `SyncVerse.Avatars.GltfFast` assembly then registers itself as the GLB loader; without it the placeholder stays and a
+   warning is logged. (Any loader works: set `SyncVerseAvatar.Loader`.)
+2. Add **SyncVerse > Avatar** (`SyncVerseAvatar`) to your Player prefab next to its `SyncVerseView`; point `Placeholder`
+   at the default character mesh. It loads the owner's avatar when the prefab spawns and whenever the prop changes.
+3. Join with the remembered avatar and open the creator from a button:
+
+```csharp
+using SyncVerse;
+using SyncVerse.Avatars;
+
+room.OnConnected += () => room.Join (nick, AvatarProfile.JoinProps (AvatarProfile.Load ()));
+
+// A "Create avatar" button (WebGL builds show the creator over the game; Next closes it):
+public void CreateAvatar () {
+    AvaturnCreator.Open ("demo", export => {
+        if (export.IsHttpUrl) AvatarProfile.Apply (room, export.url); // remembered + sent to the room
+    });
+}
+public void RemoveAvatar () => AvatarProfile.Apply (room, null);
+```
+
+`AvaturnCreator.Open` is WebGL only (`Runtime/Avatars/WebGL/SyncVerseAvaturn.jslib`, no template change needed; the
+page must allow the `camera` permission for the creator's photo mode). On Android and iOS use
+[Avaturn's Unity WebView SDK](https://github.com/avaturn/avaturn-unity-webview-sdk) and pass the URL it returns to
+`AvatarProfile.Apply`; in the editor and on desktop, `Open` logs a warning and calls `onClosed`. Only `httpURL` exports
+can be shared (a `dataURL` export is the whole model inline, far above the 64 KiB frame limit).
+
 ## Running the tests
 
 Add the package to `testables` in your project's `Packages/manifest.json`, then use **Window > General > Test Runner > EditMode**:
