@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Avatars (`SyncVerse.Avatars`): `AvatarProfile` (the `avatar` player prop = https GLB URL, shared with the web island; `JoinProps`, `Delta`, `Apply`, PlayerPrefs memory), `SyncVerseAvatar` component (loads the owner's GLB under a mount, hides a placeholder, follows prop and owner changes; pluggable static `Loader`), `GltfFastAvatarLoader` in the new `SyncVerse.Avatars.GltfFast` assembly (compiled only when `com.unity.cloud.gltfast` is installed), `AvaturnCreator.Open` (the Avaturn creator as an iframe over WebGL builds, `SyncVerseAvaturn.jslib`) and `AvaturnExport`. Ready Player Me was the first choice; its platform shut down in January 2026. No wire change.
 - `SyncVerseSettings.DefaultCloudUrl` is now `wss://realtime.syncverse.online` (was `wss://syncverse.aqaddoura.com`, which keeps serving `/master` and `/rooms/` for shipped builds, no redirect). Website links point at https://syncverse.online.
 
 ## 0.3.0

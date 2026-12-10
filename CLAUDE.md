@@ -25,6 +25,7 @@ Runtime/                      asmdef "SyncVerse" (references SimpleWebTransport 
   Master/      MasterMessageType, MasterMessages (JSON DTOs, RoomInfo, RoomOptions), SyncVerseMaster (Connect / ConnectCloud, AuthToken / TokenProvider, lobby cache, ConnectToRoom)
   Room/        RoomMessageType, RoomMessages (binary frames), Player, SyncVerseRoom (join/leave, props, Instantiate/Destroy, views, RPCs, ownership)
   Views/       SyncVerseView, RpcTarget + [SyncRPC], RpcDispatcher (MethodInfo.Invoke, IL2CPP safe), Observables/ (SyncTransform, SyncTransformAdvanced, SyncAnimator, SyncRigidbody)
+  Avatars/     AvatarProfile (`avatar` player prop, PlayerPrefs), SyncVerseAvatar (loads the owner's GLB; static Loader), AvaturnCreator + AvaturnExport (WebGL iframe via WebGL/SyncVerseAvaturn.jslib), GltfFast/ (own asmdef, SYNCVERSE_GLTFAST version define; file also #if-guarded so compile-check passes without glTFast)
   SyncVerseRunner.cs          hidden singleton pumping every SimpleWebClient each frame; PumpAll() for editor tools
   SyncVerseSettings.cs        ScriptableObject at Resources/SyncVerseSettings: Mode, AppId, Region, CloudUrl, ServerUrl, LogLevel
 Editor/                       asmdef SyncVerse.Editor: CloudSetupWindow (SyncVerse > Cloud Setup)
