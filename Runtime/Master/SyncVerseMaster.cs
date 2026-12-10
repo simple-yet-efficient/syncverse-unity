@@ -15,6 +15,16 @@ namespace SyncVerse {
         public bool InLobby { get; private set; }
         public int ServerProtocol { get; private set; }
         public string ServerVersion { get; private set; }
+        /// <summary>
+        /// Additive features the server announced in its Welcome (server 0.3.0+): "idleEvict", "kickPlayer", "setMasterClient".
+        /// Empty for older servers. See <see cref="HasFeature"/>.
+        /// </summary>
+        public IReadOnlyList<string> Features { get; private set; } = Array.Empty<string> ();
+        /// <summary>Did the server announce this feature (e.g. <c>"kickPlayer"</c>)? False before the Welcome and on older servers.</summary>
+        public bool HasFeature (string feature) {
+            foreach (var f in Features) if (f == feature) return true;
+            return false;
+        }
         /// <summary>Region announced by the server (cloud), else null.</summary>
         public string Region { get; private set; }
 
@@ -239,6 +249,7 @@ namespace SyncVerse {
             welcomed = true;
             ServerProtocol = welcome.Protocol;
             ServerVersion = welcome.ServerVersion;
+            Features = welcome.Features ?? Array.Empty<string> ();
             Region = welcome.Region;
             if (welcome.Protocol != Protocol.Version) {
                 string reason = $"protocol mismatch: client {Protocol.Version}, server {welcome.Protocol} (v{welcome.ServerVersion})";

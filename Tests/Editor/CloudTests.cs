@@ -126,6 +126,12 @@ namespace SyncVerse.Tests {
         public void EnumValuesMatchContract () {
             Assert.AreEqual (2, Protocol.Version);
             Assert.AreEqual (4002, Protocol.CloseKicked);
+            Assert.AreEqual (4008, Protocol.CloseIdle);
+            Assert.AreEqual (4009, Protocol.CloseKickedByMaster);
+            Assert.AreEqual (0x0b, (int) RoomMessageType.KickPlayer);
+            Assert.AreEqual (0x0c, (int) RoomMessageType.SetMasterClient);
+            Assert.AreEqual (0x2b, (int) RoomMessageType.KickedEvent);
+            Assert.AreEqual (5, (int) JoinAsPlayerResponseStatus.Kicked);
             int[] connect = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
             ConnectErrorCode[] connectNames = {
                 ConnectErrorCode.Unknown, ConnectErrorCode.InvalidAppId, ConnectErrorCode.TokenRequired, ConnectErrorCode.InvalidToken,

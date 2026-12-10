@@ -16,6 +16,10 @@ namespace SyncVerse {
         PingRequest = 0x09,
         /// <summary>Asks the room node for a short-lived signed voice grant (Voice Pro). Joined players only. Servers without it answer ErrorEvent(InvalidMessage).</summary>
         VoiceGrantRequest = 0x0a,
+        /// <summary>Master client removes a player (server 0.3.0+, Welcome feature "kickPlayer"). Older servers answer ErrorEvent(InvalidMessage).</summary>
+        KickPlayer = 0x0b,
+        /// <summary>Master client hands the master role to another player (server 0.3.0+, feature "setMasterClient").</summary>
+        SetMasterClient = 0x0c,
 
         // server → client responses
         JoinAsPlayerResponse = 0x11,
@@ -33,6 +37,8 @@ namespace SyncVerse {
         RoomOptionsChangedEvent = 0x28,
         OwnershipRequestedEvent = 0x29,
         ErrorEvent = 0x2a,
+        /// <summary>To the kicked player only, right before the server closes the socket (4009).</summary>
+        KickedEvent = 0x2b,
 
         // view messages (relayed): header + u32 viewId, payload from offset 8
         Instantiate = 0x31,
@@ -50,6 +56,8 @@ namespace SyncVerse {
         RoomFull = 2,
         RoomClosed = 3,
         AlreadyJoined = 4,
+        /// <summary>The room's master client kicked this client and the rejoin block (server KICK_BAN_MS) has not run out.</summary>
+        Kicked = 5,
     }
 
     public enum VoiceGrantStatus : byte {

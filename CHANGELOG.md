@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Additive; still wire protocol 2. Needs server 0.3.0 for the new calls; check `SyncVerseMaster.HasFeature`.
+
+- `SyncVerseRoom.KickPlayer (Player, byte reason = 0)` (master client only, `KickPlayer` 0x0B). The kicked client gets `OnKickedByMaster (kicker, reason, rejoinBlockedSeconds)` from `KickedEvent` (0x2B) and the server closes it (4009, `Protocol.CloseKickedByMaster`); its rejoin to that room answers `JoinAsPlayerResponseStatus.Kicked` (5) until the block runs out.
+- `SyncVerseRoom.SetMasterClient (Player)` (master client only, `SetMasterClient` 0x0C): hands the master role over; `OnMasterClientChanged` fires everywhere.
+- `SyncVerseMaster.Features` / `HasFeature ("kickPlayer")`: the server's additive features from the Welcome (`idleEvict`, `kickPlayer`, `setMasterClient`).
+- `Protocol.CloseIdle` (4008): the server now closes a room socket that pinged before and then sent nothing for 10 s (frozen tab, closed lid). Keep `PingInterval` above 0 (default 2 s). A hidden WebGL tab whose loop stops is evicted too; reconnect when the page is visible again.
+- `CONTRACT.md` and the golden vectors synced with the server (also picks up the `MAX_BACKPRESSURE` lines).
 - `SyncVerseSettings.DefaultCloudUrl` is now `wss://realtime.syncverse.online` (was `wss://syncverse.aqaddoura.com`, which keeps serving `/master` and `/rooms/` for shipped builds, no redirect). Website links point at https://syncverse.online.
 
 ## 0.3.0

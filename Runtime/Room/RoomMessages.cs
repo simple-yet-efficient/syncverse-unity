@@ -57,6 +57,8 @@ namespace SyncVerse {
                 case RoomMessageType.PongResponse: return new PongResponse (ownerId, s.ReadUInt32 (), s.ReadUInt32 ());
                 case RoomMessageType.VoiceGrantRequest: return new VoiceGrantRequest (ownerId, s.ReadUInt32 ());
                 case RoomMessageType.VoiceGrantResponse: return new VoiceGrantResponse (ownerId, s.ReadUInt32 (), (VoiceGrantStatus) s.ReadByte (), s.ReadString ());
+                case RoomMessageType.KickPlayer: return new KickPlayerRequest (ownerId, s.ReadUInt16 (), s.ReadByte ());
+                case RoomMessageType.SetMasterClient: return new SetMasterClientRequest (ownerId, s.ReadUInt16 ());
 
                 case RoomMessageType.JoinAsPlayerResponse:
                     return new JoinAsPlayerResponse (ownerId, (JoinAsPlayerResponseStatus) s.ReadUInt16 (), s.ReadUInt16 (), s.ReadBool (), s.ReadBool (), StringDictionary.Read (s), StringDictionary.Read (s));
@@ -70,6 +72,7 @@ namespace SyncVerse {
                 case RoomMessageType.RoomOptionsChangedEvent: return new RoomOptionsChangedEvent (ownerId, s.ReadBool (), s.ReadBool ());
                 case RoomMessageType.OwnershipRequestedEvent: return new OwnershipRequestedEvent (ownerId, s.ReadUInt32 ());
                 case RoomMessageType.ErrorEvent: return new ErrorEvent ((RoomErrorCode) s.ReadUInt16 (), s.ReadString ());
+                case RoomMessageType.KickedEvent: return new KickedEvent (ownerId, s.ReadByte (), s.ReadUInt32 ());
             }
             if (ViewIds.IsViewMessage (type)) {
                 uint viewId = s.ReadUInt32 ();
@@ -221,6 +224,32 @@ namespace SyncVerse {
         }
     }
 
+    /// <summary>Master client only: remove a player. Reason is opaque to the server (0 = none) and reaches the target in <see cref="KickedEvent"/>.</summary>
+    public sealed class KickPlayerRequest : RoomMessage {
+        public readonly ushort TargetPlayerId;
+        public readonly byte Reason;
+        public KickPlayerRequest (ushort ownerId, ushort targetPlayerId, byte reason) : base (RoomMessageType.KickPlayer, ownerId) { TargetPlayerId = targetPlayerId; Reason = reason; }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, ushort targetPlayerId, byte reason) {
+            var s = BeginWrite (RoomMessageType.KickPlayer, ownerId);
+            s.Write (targetPlayerId);
+            s.Write (reason);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>Master client only: make another player the master client.</summary>
+    public sealed class SetMasterClientRequest : RoomMessage {
+        public readonly ushort NewMasterId;
+        public SetMasterClientRequest (ushort ownerId, ushort newMasterId) : base (RoomMessageType.SetMasterClient, ownerId) { NewMasterId = newMasterId; }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, ushort newMasterId) {
+            var s = BeginWrite (RoomMessageType.SetMasterClient, ownerId);
+            s.Write (newMasterId);
+            return s.ToArraySegment ();
+        }
+    }
+
     // ---- server → client ---------------------------------------------------------
 
     public sealed class JoinAsPlayerResponse : RoomMessage {
@@ -334,6 +363,22 @@ namespace SyncVerse {
             var s = BeginWrite (RoomMessageType.ErrorEvent, 0);
             s.Write ((ushort) code);
             s.Write (message ?? string.Empty);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>You were kicked by the master client (OwnerId). The server closes the socket (4009) right after.</summary>
+    public sealed class KickedEvent : RoomMessage {
+        public ushort KickerId => OwnerId;
+        public readonly byte Reason;
+        /// <summary>How long the room refuses your join (status Kicked). 0 = you may rejoin at once.</summary>
+        public readonly uint RejoinBlockedSeconds;
+        public KickedEvent (ushort kickerId, byte reason, uint rejoinBlockedSeconds) : base (RoomMessageType.KickedEvent, kickerId) { Reason = reason; RejoinBlockedSeconds = rejoinBlockedSeconds; }
+
+        public static ArraySegment<byte> Encode (ushort kickerId, byte reason, uint rejoinBlockedSeconds) {
+            var s = BeginWrite (RoomMessageType.KickedEvent, kickerId);
+            s.Write (reason);
+            s.Write (rejoinBlockedSeconds);
             return s.ToArraySegment ();
         }
     }

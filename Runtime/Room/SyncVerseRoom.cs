@@ -114,6 +114,12 @@ namespace SyncVerse {
         public event Action<ConnectErrorCode, string> OnConnectRejected;
         /// <summary>An operator removed the local player (dashboard). The server closes the socket right after.</summary>
         public event Action<string> OnKicked;
+        /// <summary>
+        /// The room's master client kicked the local player: (kicker, reason, rejoinBlockedSeconds). The server closes the
+        /// socket right after (4009) and refuses a rejoin to this room for rejoinBlockedSeconds (join status Kicked).
+        /// The kicker may be null if unknown. Server 0.3.0+.
+        /// </summary>
+        public event Action<Player, byte, uint> OnKickedByMaster;
 
         /// <summary>Last in-room error the server reported to us (e.g. Kicked), or null.</summary>
         public RoomErrorCode? LastError { get; private set; }
@@ -380,6 +386,30 @@ namespace SyncVerse {
             OnRoomPublicPropsChanged?.Invoke (delta);
         }
 
+        /// <summary>
+        /// Master client only (server 0.3.0+, check <see cref="SyncVerseMaster.HasFeature"/>("kickPlayer")): removes a player.
+        /// They get <see cref="OnKickedByMaster"/> with <paramref name="reason"/> (game-defined, 0 = none), their socket is
+        /// closed, and the room refuses their rejoin for the server's KICK_BAN_MS (default 10 min). Everyone else sees
+        /// <see cref="OnPlayerLeft"/>. Older servers answer ErrorEvent(InvalidMessage) (see <see cref="OnError"/>).
+        /// </summary>
+        public void KickPlayer (Player player, byte reason = 0) {
+            if (!RequireJoined ("KickPlayer") || player == null) return;
+            if (!IsMasterClient) { SyncVerseLog.Error ("Room: only the master client can kick players"); return; }
+            if (player == LocalPlayer) { SyncVerseLog.Error ("Room: the master client cannot kick itself; use Leave"); return; }
+            Send (KickPlayerRequest.Encode (LocalPlayer.Id, player.Id, reason));
+        }
+
+        /// <summary>
+        /// Master client only (server 0.3.0+, feature "setMasterClient"): makes <paramref name="player"/> the master client.
+        /// <see cref="OnMasterClientChanged"/> fires on every client, this one included, when the server confirms.
+        /// </summary>
+        public void SetMasterClient (Player player) {
+            if (!RequireJoined ("SetMasterClient") || player == null) return;
+            if (!IsMasterClient) { SyncVerseLog.Error ("Room: only the master client can choose a new master client"); return; }
+            if (player == LocalPlayer) return;
+            Send (SetMasterClientRequest.Encode (LocalPlayer.Id, player.Id));
+        }
+
         /// <summary>Master client only.</summary>
         public void SetOptions (bool isOpen, bool isVisible) {
             if (!RequireJoined ("SetOptions")) return;
@@ -561,6 +591,10 @@ namespace SyncVerse {
                     return;
                 case ErrorEvent e:
                     HandleError (e);
+                    return;
+                case KickedEvent e:
+                    SyncVerseLog.Warning ($"Room: kicked by the master client (reason {e.Reason}, rejoin blocked {e.RejoinBlockedSeconds} s)");
+                    OnKickedByMaster?.Invoke (GetPlayer (e.KickerId), e.Reason, e.RejoinBlockedSeconds);
                     return;
                 case InstantiateMessage e: HandleInstantiate (e); return;
                 case RpcMessage e: HandleRpc (e); return;

@@ -102,6 +102,8 @@ namespace SyncVerse {
     public sealed class WelcomeMessage : MasterMessage {
         [JsonProperty ("protocol")] public int Protocol;
         [JsonProperty ("serverVersion")] public string ServerVersion;
+        /// <summary>Additive features (server 0.3.0+), e.g. "kickPlayer". Null on older servers.</summary>
+        [JsonProperty ("features", NullValueHandling = NullValueHandling.Ignore)] public string[] Features;
         /// <summary>Server region (cloud only).</summary>
         [JsonProperty ("region", NullValueHandling = NullValueHandling.Ignore)] public string Region;
     }
