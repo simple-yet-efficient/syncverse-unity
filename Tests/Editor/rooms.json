@@ -124,6 +124,35 @@
       }
     },
     {
+      "name": "KickPlayer",
+      "hex": "0b000100030002",
+      "decoded": {
+        "type": 11,
+        "ownerId": 1,
+        "targetPlayerId": 3,
+        "reason": 2
+      }
+    },
+    {
+      "name": "SetMasterClient",
+      "hex": "0c0001000300",
+      "decoded": {
+        "type": 12,
+        "ownerId": 1,
+        "newMasterId": 3
+      }
+    },
+    {
+      "name": "KickedEvent",
+      "hex": "2b0001000258020000",
+      "decoded": {
+        "type": 43,
+        "ownerId": 1,
+        "reason": 2,
+        "rejoinBlockedSeconds": 600
+      }
+    },
+    {
       "name": "JoinAsPlayerResponse",
       "hex": "11000700000001000100010004006d6f64650300666661010003006d617005006172656e61",
       "decoded": {
@@ -148,6 +177,20 @@
         "type": 17,
         "ownerId": 0,
         "status": 2,
+        "masterClientId": 1,
+        "isOpen": true,
+        "isVisible": true,
+        "props": {},
+        "publicProps": {}
+      }
+    },
+    {
+      "name": "JoinAsPlayerResponse.Kicked",
+      "hex": "1100000005000100010100000000",
+      "decoded": {
+        "type": 17,
+        "ownerId": 0,
+        "status": 5,
         "masterClientId": 1,
         "isOpen": true,
         "isVisible": true,
@@ -400,7 +443,12 @@
       "json": {
         "type": 48,
         "protocol": 2,
-        "serverVersion": "0.1.0"
+        "serverVersion": "0.3.0",
+        "features": [
+          "idleEvict",
+          "kickPlayer",
+          "setMasterClient"
+        ]
       }
     },
     {

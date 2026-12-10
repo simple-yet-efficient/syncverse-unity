@@ -16,8 +16,9 @@ Source of truth in code: `src/roomMessages/*.ts`, `src/masterMessages/*.ts` (ser
 | Master endpoint | `<PUBLIC_URL>/master` |
 | Room endpoint | `<PUBLIC_URL>/rooms/<roomId>` — handed out verbatim in `RoomInfo.server` |
 | Frame limit | `MAX_PAYLOAD`, default 64 KiB. uWS closes the socket on a bigger frame. Client `Protocol.MaxFrameSize` matches the default. |
+| Send queue | Rooms: `MAX_BACKPRESSURE`, default 4 MiB queued per socket. A socket above it is closed by the server (abnormal close, no `ErrorEvent`); the client rejoins and gets the replay again. Before this, uWS silently dropped frames above 64 KiB queued and kept the socket open. |
 | Frame kind | **Everything is a binary frame**, master JSON included. The WebGL transport ignores text frames. |
-| Idle / pings | Server: `idleTimeout = 0`, no automatic pings. |
+| Idle / pings | Server: `idleTimeout = 0`, no WebSocket-level pings. Rooms: a socket that has sent at least one `PingRequest` and then nothing at all (no ping, no frame) for `ROOM_IDLE_EVICT_MS` (default 10 s; 0 = off) is closed with **4008** `idle` (§2.6). Sockets that never pinged are never evicted. |
 | Compression | Disabled (frames are tiny; SimpleWebTransport never negotiates it). |
 | Query params | `/master?appId=&token=&protocol=` and `/rooms/<id>?ticket=`. Query strings because WebGL cannot set headers. Self-hosted servers ignore `appId`/`token`/`protocol`; `ticket` is required only by servers in node mode (cloud). |
 | Integers | Little-endian. |
@@ -39,10 +40,12 @@ Two encodings:
 Right after the socket opens, the server sends:
 
 ```json
-{ "type": 48, "protocol": 2, "serverVersion": "0.2.0" }
+{ "type": 48, "protocol": 2, "serverVersion": "0.3.0", "features": ["idleEvict", "kickPlayer", "setMasterClient"] }
 ```
 
 `type` 48 = `Welcome` (0x30). The client compares `protocol` with its own `Protocol.Version` and disconnects on mismatch (`OnConnectFailed`). The client only reports "connected" after this frame. Cloud servers add `"region": "eu"`.
+
+`features` (server 0.3.0+) lists additive rooms-channel features, so clients can feature-detect without a protocol bump. Absent = none of them. Current values: `idleEvict` (close 4008 on silence after pinging), `kickPlayer` (`KickPlayer` 0x0b / `KickedEvent` 0x2b / close 4009 / join status `Kicked`), `setMasterClient` (`SetMasterClient` 0x0c). Older servers answer an unknown request with `ErrorEvent(InvalidMessage, "Unknown message type N")` and keep the socket.
 
 **Refused connections.** Refusals happen **before** the WebSocket exists: the upgrade is answered with an HTTP error, so a refused client costs the server nothing.
 
@@ -233,6 +236,8 @@ View messages (`0x31..0x37`):
 | SetRoomOptions | 0x08 | C→S | `u8 isOpen, u8 isVisible` (master only) |
 | PingRequest (server: `Ping`) | 0x09 | C→S | `u32 clientTime` (opaque; allowed before joining, `ownerId` not checked) |
 | VoiceGrantRequest | 0x0a | C→S | `u32 requestId` (opaque, echoed). Joined players only. Additive (protocol stays 2) |
+| KickPlayer | 0x0b | C→S | `u16 targetPlayerId, u8 reason` (master only; `reason` opaque, 0 = none). Additive, feature `kickPlayer` |
+| SetMasterClient | 0x0c | C→S | `u16 newMasterId` (master only). Additive, feature `setMasterClient` |
 | JoinAsPlayerResponse | 0x11 | S→C | `u16 status, u16 masterClientId, u8 isOpen, u8 isVisible, StringDictionary props, StringDictionary publicProps` |
 | PongResponse (server: `Pong`) | 0x12 | S→C | `u32 clientTime` (echoed), `u32 serverTime` (server's monotonic clock in ms, wraps every ~49 days, use differences only); `ownerId` = your id or 0 |
 | VoiceGrantResponse | 0x13 | S→C (asker only) | `u32 requestId` (echoed), `u8 status` (0 Ok, 1 Unavailable), `string grant` ("" unless Ok); `ownerId` = your id |
@@ -246,6 +251,7 @@ View messages (`0x31..0x37`):
 | RoomOptionsChangedEvent | 0x28 | S→C | `u8 isOpen, u8 isVisible` |
 | OwnershipRequestedEvent | 0x29 | S→C (owner only) | `u32 viewId` (`ownerId` = requester) |
 | ErrorEvent | 0x2a | S→C | `u16 code, string message` |
+| KickedEvent | 0x2b | S→C (kicked player only) | `u8 reason` (from `KickPlayer`), `u32 rejoinBlockedSeconds` (0 = may rejoin at once); `ownerId` = the master who kicked. Followed by close 4009 |
 | Instantiate | 0x31 | C→S→C | view header + `u8 ownershipMode, string prefab, f32×3 position, f32×4 rotation (x y z w), u16 dataLen, data` |
 | Destroy | 0x32 | C→S→C | view header, empty payload |
 | Unreliable | 0x33 | C→S→C | view header + opaque payload |
@@ -254,7 +260,7 @@ View messages (`0x31..0x37`):
 | BufferedRPC | 0x36 | C→S→C | view header + RPC body |
 | LastBufferedRPC | 0x37 | C→S→C | view header + RPC body |
 
-Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined. `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `VoiceGrantStatus` 0 Ok, 1 Unavailable. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
+Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined, 5 Kicked (kicked from this room by its master and still blocked, §2.7). `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `VoiceGrantStatus` 0 Ok, 1 Unavailable. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
 
 ### 2.6 Validation and errors
 
@@ -268,13 +274,13 @@ Rules, in the order the server checks them:
 3. Header `ownerId` must equal the sender's player id → else `InvalidMessage`.
 4. Per-message rules below.
 
-Close codes: `1000` after `LeaveRequest`, `4000` when the room is destroyed under you (empty-room TTL or closed by the operator), `4001` malformed frame, `4002` kicked by the operator (preceded by `ErrorEvent(Kicked)`). Refusals never reach a socket (HTTP errors, §1.1).
+Close codes: `1000` after `LeaveRequest`, `4000` when the room is destroyed under you (empty-room TTL or closed by the operator), `4001` malformed frame, `4002` kicked by the operator (preceded by `ErrorEvent(Kicked)`), `4008` idle (pinged before, then silent for `ROOM_IDLE_EVICT_MS`), `4009` kicked by the room's master client (preceded by `KickedEvent`). 4008 and 4009 run the normal leave path (§3): `PlayerLeftEvent`, view cleanup, a new master if the leaver was master. Refusals never reach a socket (HTTP errors, §1.1).
 
 Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within one second are dropped; the first dropped frame of each second is answered with `ErrorEvent(RateLimited)`. The socket stays open.
 
 ### 2.7 Per-message semantics
 
-**JoinAsPlayerRequest** (`ownerId` must be 0). Server checks, in order: already joined → `AlreadyJoined`; `!isOpen` → `RoomClosed`; `players >= maxPlayers` → `RoomFull`. On success: id = next counter (from 1), first player becomes master client, `JoinAsPlayerResponse` to the joiner with the room's current `props` / `publicProps` / flags / master id, `PlayerJoinedEvent` to everyone else, lobby `RoomModifiedEvent`. On failure `JoinAsPlayerResponse` has `ownerId = 0` and still carries the room state.
+**JoinAsPlayerRequest** (`ownerId` must be 0). Server checks, in order: already joined → `AlreadyJoined`; kicked from this room by its master less than `KICK_BAN_MS` ago → `Kicked`; `!isOpen` → `RoomClosed`; `players >= maxPlayers` → `RoomFull`. On success: id = next counter (from 1), first player becomes master client, `JoinAsPlayerResponse` to the joiner with the room's current `props` / `publicProps` / flags / master id, `PlayerJoinedEvent` to everyone else, lobby `RoomModifiedEvent`. On failure `JoinAsPlayerResponse` has `ownerId = 0` and still carries the room state.
 
 **UpdateMyProps** — delta merged into the sender's props; `PlayerPropsUpdatedEvent(ownerId = sender, delta)` to everyone else. No echo.
 
@@ -285,6 +291,10 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
 **LeaveRequest** — server closes the socket with `1000`; the close path does the cleanup (§3).
 
 **PingRequest** — answered immediately with `PongResponse` to the sender only, even before joining (`ownerId` in the pong = the sender's player id, 0 for viewers). `clientTime` is opaque to the server and echoed untouched; `serverTime` is the server's monotonic clock (`performance.now()`) in ms as u32. The Unity SDK smooths the round trip (`Ping = 0.7·old + 0.3·new`), ignores pongs that do not match the outstanding probe, and also keeps the raw `LastRoundTrip`.
+
+**KickPlayer** — master client only (`NotMasterClient`, socket kept); unknown target → `UnknownPlayer`; the master itself → `InvalidTarget` (send `LeaveRequest`). The target gets `KickedEvent(ownerId = master, reason, rejoinBlockedSeconds)` and its socket is closed with **4009** `kicked by host`; the close path does the leave (`PlayerLeftEvent` to everyone else). For `KICK_BAN_MS` (default 10 min; 0 = no block) the room answers that client's `JoinAsPlayerRequest` with status `Kicked`; it may still open a socket and watch as a viewer. The ban matches the token identity (`sub`, cloud tokens) when the kicked player had one; otherwise it matches the **client address** (`X-Forwarded-For` first hop behind a proxy), so other players behind the same NAT (same Wi-Fi, carrier NAT) are refused for the same time, and a client on a new address (mobile data vs Wi-Fi) is not. Bans live in the room and end with it. Older servers answer `ErrorEvent(InvalidMessage)`.
+
+**SetMasterClient** — master client only (`NotMasterClient`); unknown player → `UnknownPlayer`; already the master → ignored. Otherwise the target becomes master client and **everyone, sender included,** gets `MasterClientChangedEvent(ownerId = new master)`. Scene views follow the master as usual. Older servers answer `ErrorEvent(InvalidMessage)`.
 
 **VoiceGrantRequest** — joined players only (viewers get `NotJoined`; the header `ownerId` must be the sender's id). The server answers the sender with `VoiceGrantResponse`: status `Ok` and a signed grant when it has a voice-grant key (`VOICE_GRANT_PRIVATE_KEY`, a dedicated Ed25519 key pair), else `Unavailable` with an empty grant. Older servers answer `ErrorEvent(InvalidMessage, "Unknown message type 10")` and keep the socket, so clients treat that, `Unavailable` and a ~3 s timeout the same way: no grant. The grant is `vg1.` + base64url(JSON claims) + `.` + base64url(Ed25519 signature over everything before the last dot); claims `{v:1, pid, rid, nid, pl, nm, idn?, exp, jti}` with `pl`/`nm` the node-assigned player id and name, valid 30 s. Clients treat it as opaque and hand it to the voice service (SyncVerse Cloud: `POST /api/voice/token {appId, grant}`), which checks the signature, the expiry, single use of `jti` and that the player is still in the room. Request a new grant for every new token that is not a session renewal; never cache one.
 
@@ -401,7 +411,7 @@ Default send rate 10 Hz; `UnreliableOnChange` (default) and `Reliable` skip a ti
 
 **Player ids**: u16, per room, from 1, never reused during the room's life. 0 = no player.
 
-**Master client**: the first player to join. When they leave, the next player in join order becomes master and everyone gets `MasterClientChangedEvent`. Master privileges: set room props / public props / options, transfer or destroy any view, own all scene views.
+**Master client**: the first player to join. When they leave (including eviction 4008 and kicks), the next player in join order becomes master and everyone gets `MasterClientChangedEvent`. The master can hand the role to anyone with `SetMasterClient`. Master privileges: set room props / public props / options, transfer or destroy any view, own all scene views.
 
 **Leaving** (explicit or socket close), server side, in order: remove the player; delete the views they **currently own** and the log entries they **sent**; elect a new master if needed; `PlayerLeftEvent` to everyone; `MasterClientChangedEvent` if it changed; lobby `RoomModifiedEvent`. A view they transferred away survives. The Unity client destroys local objects owned by the leaver.
 
@@ -419,6 +429,9 @@ Default send rate 10 Hz; `UnreliableOnChange` (default) and `Reliable` skip a ti
 6. Scene view ids are assigned in the editor per scene; two scenes loaded additively may collide. Keep one shared scene or partition ids.
 7. `SyncVerseMessageInfo.Sender` is null for RPCs from a player that already left (possible during replay races).
 8. Frames above `MAX_PAYLOAD` kill the socket with no application-level error. Keep instantiation data and RPC payloads small.
+9. A room whose replay (buffered log + last view states) is larger than `MAX_BACKPRESSURE` disconnects every late joiner, because the replay is queued in one go on open. Keep buffered RPC payloads small or raise the limit.
+10. Idle eviction only sees the socket. A client whose game loop stops but whose socket stays open stops pinging and is closed after `ROOM_IDLE_EVICT_MS`: a frozen or discarded browser tab, a closed laptop lid, and also a **hidden tab** where pings stop (the JS SDK pauses pings while `document.hidden`; Unity WebGL stops its loop when the browser stops `requestAnimationFrame`). Games that must survive a tab switch should reconnect and rejoin when the page becomes visible again (4008 is the cue), or keep pinging from a timer that runs while hidden.
+11. The kick ban without a token identity is by address (§2.7): it can refuse innocent players on the same network and does not stop a player who changes network.
 
 ---
 

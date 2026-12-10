@@ -11,6 +11,10 @@ namespace SyncVerse {
 
         /// <summary>Close code after an operator kicked the player.</summary>
         public const int CloseKicked = 4002;
+        /// <summary>Close code when a client that pinged before went silent for the server's ROOM_IDLE_EVICT_MS (default 10 s).</summary>
+        public const int CloseIdle = 4008;
+        /// <summary>Close code after the room's master client kicked the player (preceded by KickedEvent).</summary>
+        public const int CloseKickedByMaster = 4009;
     }
 
     public enum LogLevel { None = 0, Error = 1, Warning = 2, Info = 3, Verbose = 4 }
