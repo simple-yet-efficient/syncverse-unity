@@ -57,6 +57,9 @@ namespace SyncVerse {
                 case RoomMessageType.PongResponse: return new PongResponse (ownerId, s.ReadUInt32 (), s.ReadUInt32 ());
                 case RoomMessageType.VoiceGrantRequest: return new VoiceGrantRequest (ownerId, s.ReadUInt32 ());
                 case RoomMessageType.VoiceGrantResponse: return new VoiceGrantResponse (ownerId, s.ReadUInt32 (), (VoiceGrantStatus) s.ReadByte (), s.ReadString ());
+                case RoomMessageType.DatagramBindRequest: return new DatagramBindRequest (ownerId, s.ReadUInt32 ());
+                case RoomMessageType.DatagramBindResponse:
+                    return new DatagramBindResponse (ownerId, s.ReadUInt32 (), (DatagramBindStatus) s.ReadByte (), s.ReadString (), s.ReadString (), s.ReadUInt16 (), s.ReadString (), (DatagramTransport) s.ReadByte ());
 
                 case RoomMessageType.JoinAsPlayerResponse:
                     return new JoinAsPlayerResponse (ownerId, (JoinAsPlayerResponseStatus) s.ReadUInt16 (), s.ReadUInt16 (), s.ReadBool (), s.ReadBool (), StringDictionary.Read (s), StringDictionary.Read (s));
@@ -217,6 +220,51 @@ namespace SyncVerse {
             s.Write (requestId);
             s.Write ((byte) status);
             s.Write (grant ?? string.Empty);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>Asks for a datagram side channel (CONTRACT §2.13). <c>requestId</c> is echoed in <see cref="DatagramBindResponse"/>.</summary>
+    public sealed class DatagramBindRequest : RoomMessage {
+        public readonly uint RequestId;
+        public DatagramBindRequest (ushort ownerId, uint requestId) : base (RoomMessageType.DatagramBindRequest, ownerId) { RequestId = requestId; }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, uint requestId) {
+            var s = BeginWrite (RoomMessageType.DatagramBindRequest, ownerId);
+            s.Write (requestId);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>Answer to <see cref="DatagramBindRequest"/>, sent only to the asking socket. Strings "", size 0 and transports 0 unless Ok.</summary>
+    public sealed class DatagramBindResponse : RoomMessage {
+        public readonly uint RequestId;
+        public readonly DatagramBindStatus Status;
+        /// <summary>WebTransport session URL, already carrying <c>?bind=&lt;token&gt;</c> ("" without WebTransport).</summary>
+        public readonly string Url;
+        /// <summary>One-time bind token (~10 s, single use, bound to this socket).</summary>
+        public readonly string Token;
+        /// <summary>Largest frame that may travel as one datagram; bigger frames stay on the WebSocket.</summary>
+        public readonly ushort MaxDatagramSize;
+        /// <summary>Base64 SHA-256 of the WebTransport certificate DER for <c>serverCertificateHashes</c>; "" = CA-trusted.</summary>
+        public readonly string CertHash;
+        /// <summary>Side channels the token works on.</summary>
+        public readonly DatagramTransport Transports;
+
+        public DatagramBindResponse (ushort ownerId, uint requestId, DatagramBindStatus status, string url, string token, ushort maxDatagramSize, string certHash, DatagramTransport transports)
+            : base (RoomMessageType.DatagramBindResponse, ownerId) {
+            RequestId = requestId; Status = status; Url = url; Token = token; MaxDatagramSize = maxDatagramSize; CertHash = certHash; Transports = transports;
+        }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, uint requestId, DatagramBindStatus status, string url, string token, ushort maxDatagramSize, string certHash, DatagramTransport transports) {
+            var s = BeginWrite (RoomMessageType.DatagramBindResponse, ownerId);
+            s.Write (requestId);
+            s.Write ((byte) status);
+            s.Write (url ?? string.Empty);
+            s.Write (token ?? string.Empty);
+            s.Write (maxDatagramSize);
+            s.Write (certHash ?? string.Empty);
+            s.Write ((byte) transports);
             return s.ToArraySegment ();
         }
     }

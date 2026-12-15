@@ -24,6 +24,7 @@ Source of truth in code: `src/roomMessages/*.ts`, `src/masterMessages/*.ts` (ser
 | Strings | UTF-8, prefixed by a **u16 byte length**. |
 | Floats | IEEE-754 single (f32), little-endian. |
 | Dictionaries | `StringDictionary` (§2.10). Deltas use an empty-string value to mean "delete". |
+| Datagrams (pilot) | Optional WebTransport side channel for `Unreliable` frames (§2.13). Off unless the server sets `WEBTRANSPORT_PORT`; the room WebSocket is always the primary connection. |
 
 Two encodings:
 
@@ -233,9 +234,11 @@ View messages (`0x31..0x37`):
 | SetRoomOptions | 0x08 | C→S | `u8 isOpen, u8 isVisible` (master only) |
 | PingRequest (server: `Ping`) | 0x09 | C→S | `u32 clientTime` (opaque; allowed before joining, `ownerId` not checked) |
 | VoiceGrantRequest | 0x0a | C→S | `u32 requestId` (opaque, echoed). Joined players only. Additive (protocol stays 2) |
+| DatagramBindRequest | 0x0d | C→S | `u32 requestId` (opaque, echoed). Joined players only. Additive (protocol stays 2), §2.13. (0x0b KickPlayer and 0x0c SetMasterClient belong to the eviction/kick change.) |
 | JoinAsPlayerResponse | 0x11 | S→C | `u16 status, u16 masterClientId, u8 isOpen, u8 isVisible, StringDictionary props, StringDictionary publicProps` |
 | PongResponse (server: `Pong`) | 0x12 | S→C | `u32 clientTime` (echoed), `u32 serverTime` (server's monotonic clock in ms, wraps every ~49 days, use differences only); `ownerId` = your id or 0 |
 | VoiceGrantResponse | 0x13 | S→C (asker only) | `u32 requestId` (echoed), `u8 status` (0 Ok, 1 Unavailable), `string grant` ("" unless Ok); `ownerId` = your id |
+| DatagramBindResponse | 0x14 | S→C (asker only) | `u32 requestId` (echoed), `u8 status` (0 Ok, 1 Unavailable), `string url`, `string token`, `u16 maxDatagramSize`, `string certHash` (base64 SHA-256 of the certificate DER, "" = CA-trusted), `u8 transports` (`DatagramTransport` bits the token works on); strings "", size 0 and transports 0 unless Ok; `ownerId` = your id |
 | PlayerJoinedEvent | 0x21 | S→C | `string name, StringDictionary props` |
 | PlayerPropsUpdatedEvent | 0x22 | S→C | `StringDictionary delta` |
 | PlayerLeftEvent | 0x23 | S→C | — |
@@ -254,7 +257,7 @@ View messages (`0x31..0x37`):
 | BufferedRPC | 0x36 | C→S→C | view header + RPC body |
 | LastBufferedRPC | 0x37 | C→S→C | view header + RPC body |
 
-Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined. `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `VoiceGrantStatus` 0 Ok, 1 Unavailable. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
+Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined. `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `VoiceGrantStatus` 0 Ok, 1 Unavailable. `DatagramBindStatus` 0 Ok, 1 Unavailable. `DatagramTransport` (bit flags) 1 WebTransport, 2 WebRtc. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
 
 ### 2.6 Validation and errors
 
@@ -287,6 +290,8 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
 **PingRequest** — answered immediately with `PongResponse` to the sender only, even before joining (`ownerId` in the pong = the sender's player id, 0 for viewers). `clientTime` is opaque to the server and echoed untouched; `serverTime` is the server's monotonic clock (`performance.now()`) in ms as u32. The Unity SDK smooths the round trip (`Ping = 0.7·old + 0.3·new`), ignores pongs that do not match the outstanding probe, and also keeps the raw `LastRoundTrip`.
 
 **VoiceGrantRequest** — joined players only (viewers get `NotJoined`; the header `ownerId` must be the sender's id). The server answers the sender with `VoiceGrantResponse`: status `Ok` and a signed grant when it has a voice-grant key (`VOICE_GRANT_PRIVATE_KEY`, a dedicated Ed25519 key pair), else `Unavailable` with an empty grant. Older servers answer `ErrorEvent(InvalidMessage, "Unknown message type 10")` and keep the socket, so clients treat that, `Unavailable` and a ~3 s timeout the same way: no grant. The grant is `vg1.` + base64url(JSON claims) + `.` + base64url(Ed25519 signature over everything before the last dot); claims `{v:1, pid, rid, nid, pl, nm, idn?, exp, jti}` with `pl`/`nm` the node-assigned player id and name, valid 30 s. Clients treat it as opaque and hand it to the voice service (SyncVerse Cloud: `POST /api/voice/token {appId, grant}`), which checks the signature, the expiry, single use of `jti` and that the player is still in the room. Request a new grant for every new token that is not a session renewal; never cache one.
+
+**DatagramBindRequest** — joined players only (viewers get `NotJoined`). See §2.13. Older servers answer `ErrorEvent(InvalidMessage, "Unknown message type 13")`; clients treat that, `Unavailable` and a timeout the same way: stay on the WebSocket.
 
 **Instantiate** — `viewCreator(viewId)` (high 16 bits) must equal the sender's id (`InvalidMessage`); the id must be new (`InvalidMessage`); the buffered log must have room (`BufferLimit`). Registers the view (owner = sender, `ownershipMode` from the payload), appends the frame to the log, relays to everyone else. Server-side the payload beyond `ownershipMode` is opaque; the Unity client uses `prefab` as a `Resources` path, applies `position`/`rotation`, and exposes `data` as `SyncVerseView.InstantiationData`.
 
@@ -397,6 +402,21 @@ Default send rate 10 Hz; `UnreliableOnChange` (default) and `Reliable` skip a ti
 
 ---
 
+### 2.13 Datagram side channel (WebTransport pilot)
+
+Opt-in, additive, protocol stays 2. A client that never sends `DatagramBindRequest` sees no difference.
+
+1. After `JoinAsPlayerResponse(Success)` the client sends `DatagramBindRequest(requestId)`. The server answers `DatagramBindResponse`: `Ok` with a one-time `token` (valid ~10 s, single use, bound to this socket) and the `transports` bits it works on, or `Unavailable`.
+   * **Capabilities.** `transports` lists the side channels this server accepts the token on: `1` WebTransport (`url` is the session URL and already carries `?bind=<token>`), `2` WebRtc (a data channel signalled with `POST <room origin>/rtc?bind=<token>`; specified together with the server code that adds it). A client tries only a transport whose flag is set; with the flag clear it must not try that transport at all (no blind `POST /rtc`). This server sets only `WebTransport`.
+   * **Limits.** A connection holds at most one token: a new bind replaces the previous token. Binds are rate limited per connection (burst 3, then 1 per second) and, only if the operator sets one, capped node-wide (no cap by default: one token per connection already bounds the total); a refused bind is answered `Unavailable`, never an error or a close. Clients back off before binding again.
+2. The client opens `new WebTransport(url, certHash ? { serverCertificateHashes: [{ algorithm: "sha-256", value: base64decode(certHash) }] } : {})`. Hash pinning needs a self-signed ECDSA certificate valid ≤ 14 days; production should use a CA certificate (`certHash` ""). An unknown, used or expired token is refused at the HTTP/3 `CONNECT` (403, before the session exists), and so is a second session with a token that already started one. The server also caps sessions still in their handshake (503 beyond) and closes a session that is not ready within 5 s.
+   * The token rides in the URL query, so an HTTP/3 front or proxy in the path may log it. It is single use and lives ~10 s, so a logged token is worthless afterwards; do not put anything else secret in that URL.
+3. Once the session is up the server sends this player's **`Unreliable` (0x33) frames as datagrams**, byte-for-byte the same frames, one frame per datagram. Frames bigger than `maxDatagramSize` (default 1100, never fragmented) keep using the WebSocket. The limit holds in both directions: the server drops a received datagram bigger than `maxDatagramSize` silently. Each frame takes exactly one path. A datagram the session cannot queue is dropped, not moved to the WebSocket. Everything else (join, props, `Reliable`, RPCs, Instantiate/Destroy, errors, the late-join replay) stays on the WebSocket, and clients drop any non-`Unreliable` frame that arrives on the side channel instead of acting on it.
+4. The client may send its own `Unreliable` frames as datagrams. The server applies the same checks as on the socket (`ownerId`, view owner, `MAX_FRAMES_PER_SEC` shared with the socket); errors such as `NotOwner` arrive on the WebSocket. Any other type, a malformed datagram or a spoofed `ownerId` is **dropped silently** (never a close).
+5. Lifetime: closing the WebSocket closes the session. When the session ends (network change, idle, server restart) the server falls back to the WebSocket for that player; the client may bind again, with backoff (the bind limits in item 1 apply). A new bind replaces the previous session.
+
+Clients upgrade in the background after joining and keep the WebSocket for everything until the channel is up. The bind round trip and the transport handshake have separate budgets: a WebTransport session is up in about one RTT after the bind, but a WebRTC channel (ICE + DTLS + SCTP) takes about 1.5 s at 70 ms RTT, so give it about 4 s. Datagrams can be reordered and duplicated: receivers keep the newest state by their own sequence/time stamp (e.g. `SyncTransformAdvanced.senderTimeMs`).
+
 ## 3. Identity, ownership, lifecycle
 
 **Player ids**: u16, per room, from 1, never reused during the room's life. 0 = no player.
@@ -419,6 +439,7 @@ Default send rate 10 Hz; `UnreliableOnChange` (default) and `Reliable` skip a ti
 6. Scene view ids are assigned in the editor per scene; two scenes loaded additively may collide. Keep one shared scene or partition ids.
 7. `SyncVerseMessageInfo.Sender` is null for RPCs from a player that already left (possible during replay races).
 8. Frames above `MAX_PAYLOAD` kill the socket with no application-level error. Keep instantiation data and RPC payloads small.
+9. With the datagram side channel (§2.13) `Unreliable` frames from one sender can arrive out of order, and the server's cached last state per view (replayed to late joiners) is the last frame **received**, which may be a reordered older one until the next frame arrives.
 
 ---
 

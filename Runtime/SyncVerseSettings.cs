@@ -40,6 +40,9 @@ namespace SyncVerse {
 
         public LogLevel LogLevel = LogLevel.Warning;
 
+        [Tooltip ("WebGL: send Unreliable view state over WebRTC / WebTransport datagrams when the server offers them, falling back to the WebSocket. Other platforms always use the WebSocket.")]
+        public bool UseDatagrams = true;
+
         /// <summary>True when the App ID looks like one issued by the dashboard.</summary>
         public static bool IsValidAppId (string appId) {
             return !string.IsNullOrEmpty (appId) && appId.StartsWith (AppIdPrefix) && appId.Length > AppIdPrefix.Length;
