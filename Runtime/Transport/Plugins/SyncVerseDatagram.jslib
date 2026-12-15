@@ -36,63 +36,66 @@ const SyncVerseDg = {
         });
     },
 
-    webTransport: async function (bind, signal) {
-        if (!(bind.transports & 1) || !bind.url) throw new Error("server has no WebTransport");
-        if (typeof WebTransport !== "function") throw new Error("WebTransport unavailable");
-        var wt = new WebTransport(bind.url, bind.certHash ? { serverCertificateHashes: [{ algorithm: "sha-256", value: SyncVerseDg.b64(bind.certHash) }] } : {});
-        var kill = function () { try { wt.close(); } catch (e) { /* not open */ } };
-        wt.closed.catch(function () {});
-        await SyncVerseDg.race(wt.ready, signal, kill);
-        // Safari 26.4+ has WebTransport, but some iOS builds resolve `ready` without `datagrams` (WebKit bug 322201).
-        if (!wt.datagrams || !wt.datagrams.writable || !wt.datagrams.readable) {
-            kill();
-            throw new Error("WebTransport datagrams unavailable");
-        }
-        var writer = wt.datagrams.writable.getWriter();
-        var open = true;
-        var ch = {
-            kind: 1, onframe: null, onclose: null, dropped: 0,
-            send: function (frame) {
-                if (!open) return false;
-                // A full queue drops the frame (stale state is worthless); it is not moved to the WebSocket.
-                if (writer.desiredSize === null || writer.desiredSize > 0) writer.write(frame).catch(function () {});
-                else ch.dropped++;
-                return true;
-            },
-            close: function () { open = false; kill(); },
-        };
-        var ended = function () {
-            if (!open) return;
-            open = false;
-            if (ch.onclose) ch.onclose();
-        };
-        wt.closed.then(ended, ended);
-        (async function () {
-            var reader = wt.datagrams.readable.getReader();
-            try {
-                for (;;) {
-                    var r = await reader.read();
-                    if (r.done) break;
-                    if (r.value && ch.onframe) ch.onframe(r.value);
+    // Promise chains rather than async/await: Unity 2021.3's Emscripten optimizer predates async parsing.
+    webTransport: function (bind, signal) {
+        return Promise.resolve().then(function () {
+            if (!(bind.transports & 1) || !bind.url) throw new Error("server has no WebTransport");
+            if (typeof WebTransport !== "function") throw new Error("WebTransport unavailable");
+            var wt = new WebTransport(bind.url, bind.certHash ? { serverCertificateHashes: [{ algorithm: "sha-256", value: SyncVerseDg.b64(bind.certHash) }] } : {});
+            var kill = function () { try { wt.close(); } catch (e) { /* not open */ } };
+            wt.closed.catch(function () {});
+            return SyncVerseDg.race(wt.ready, signal, kill).then(function () {
+                // Safari 26.4+ has WebTransport, but some iOS builds resolve `ready` without `datagrams` (WebKit bug 322201).
+                if (!wt.datagrams || !wt.datagrams.writable || !wt.datagrams.readable) {
+                    kill();
+                    throw new Error("WebTransport datagrams unavailable");
                 }
-            } catch (e) { /* session reset */ }
-            ended();
-        })();
-        return ch;
+                var writer = wt.datagrams.writable.getWriter();
+                var open = true;
+                var ch = {
+                    kind: 1, onframe: null, onclose: null, dropped: 0,
+                    send: function (frame) {
+                        if (!open) return false;
+                        // A full queue drops the frame (stale state is worthless); it is not moved to the WebSocket.
+                        if (writer.desiredSize === null || writer.desiredSize > 0) writer.write(frame).catch(function () {});
+                        else ch.dropped++;
+                        return true;
+                    },
+                    close: function () { open = false; kill(); },
+                };
+                var ended = function () {
+                    if (!open) return;
+                    open = false;
+                    if (ch.onclose) ch.onclose();
+                };
+                wt.closed.then(ended, ended);
+                var reader = wt.datagrams.readable.getReader();
+                var pump = function () {
+                    return reader.read().then(function (r) {
+                        if (r.done) return;
+                        if (r.value && ch.onframe) ch.onframe(r.value);
+                        return pump();
+                    });
+                };
+                pump().catch(function () { /* session reset */ }).then(ended);
+                return ch;
+            });
+        });
     },
 
-    webRtc: async function (bind, signal) {
-        if (!(bind.transports & 2)) throw new Error("server has no WebRTC");
-        if (typeof RTCPeerConnection !== "function") throw new Error("WebRTC unavailable");
-        var pc = new RTCPeerConnection({ iceServers: [] });
-        var dc = pc.createDataChannel("sv", { ordered: false, maxRetransmits: 0 });
-        dc.binaryType = "arraybuffer";
-        var kill = function () { try { dc.close(); pc.close(); } catch (e) { /* closed */ } };
-        try {
-            await SyncVerseDg.race((async function () {
-                await pc.setLocalDescription(await pc.createOffer());
+    webRtc: function (bind, signal) {
+        return Promise.resolve().then(function () {
+            if (!(bind.transports & 2)) throw new Error("server has no WebRTC");
+            if (typeof RTCPeerConnection !== "function") throw new Error("WebRTC unavailable");
+            var pc = new RTCPeerConnection({ iceServers: [] });
+            var dc = pc.createDataChannel("sv", { ordered: false, maxRetransmits: 0 });
+            dc.binaryType = "arraybuffer";
+            var kill = function () { try { dc.close(); pc.close(); } catch (e) { /* closed */ } };
+            var setup = pc.createOffer().then(function (offer) {
+                return pc.setLocalDescription(offer);
+            }).then(function () {
                 // Host candidates only: gathering is quick, but cap it anyway.
-                await new Promise(function (resolve) {
+                return new Promise(function (resolve) {
                     if (pc.iceGatheringState === "complete") return resolve();
                     var t;
                     var onChange = function () { if (pc.iceGatheringState === "complete") done(); };
@@ -104,53 +107,60 @@ const SyncVerseDg = {
                     t = setTimeout(done, 400);
                     pc.addEventListener("icegatheringstatechange", onChange);
                 });
+            }).then(function () {
                 var base = SyncVerseDg.rtcSignalUrl(bind.roomUrl);
-                var res = await fetch(base + (base.indexOf("?") >= 0 ? "&" : "?") + "bind=" + encodeURIComponent(bind.token), {
+                return fetch(base + (base.indexOf("?") >= 0 ? "&" : "?") + "bind=" + encodeURIComponent(bind.token), {
                     method: "POST",
                     headers: { "content-type": "text/plain" },
                     body: pc.localDescription.sdp,
                     signal: signal,
                 });
+            }).then(function (res) {
                 if (!res.ok) throw new Error("rtc signalling " + res.status);
-                await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
-                if (dc.readyState !== "open")
-                    await new Promise(function (resolve, reject) {
-                        dc.onopen = function () { resolve(); };
-                        dc.onclose = function () { reject(new Error("data channel closed")); };
-                        // ICE or DTLS failed: say so now instead of waiting out the budget.
-                        pc.onconnectionstatechange = function () {
-                            if (pc.connectionState === "failed") reject(new Error("rtc connection failed"));
-                        };
-                    });
-            })(), signal, kill);
-        } catch (err) {
-            kill();
-            throw err;
-        }
-        var open = true;
-        var ch = {
-            kind: 2, onframe: null, onclose: null, dropped: 0,
-            send: function (frame) {
-                if (!open || dc.readyState !== "open") return false;
-                // ~64 KB queued means the path is congested: drop state instead of queueing it.
-                if (dc.bufferedAmount < 65536) dc.send(frame);
-                else ch.dropped++;
-                return true;
-            },
-            close: function () { open = false; kill(); },
-        };
-        var ended = function () {
-            if (!open) return;
-            open = false;
-            kill();
-            if (ch.onclose) ch.onclose();
-        };
-        dc.onmessage = function (ev) { if (ch.onframe) ch.onframe(new Uint8Array(ev.data)); };
-        dc.onclose = ended;
-        pc.onconnectionstatechange = function () {
-            if (pc.connectionState === "failed" || pc.connectionState === "closed") ended();
-        };
-        return ch;
+                return res.text();
+            }).then(function (sdp) {
+                return pc.setRemoteDescription({ type: "answer", sdp: sdp });
+            }).then(function () {
+                if (dc.readyState === "open") return;
+                return new Promise(function (resolve, reject) {
+                    dc.onopen = function () { resolve(); };
+                    dc.onclose = function () { reject(new Error("data channel closed")); };
+                    // ICE or DTLS failed: say so now instead of waiting out the budget.
+                    pc.onconnectionstatechange = function () {
+                        if (pc.connectionState === "failed") reject(new Error("rtc connection failed"));
+                    };
+                });
+            });
+            return SyncVerseDg.race(setup, signal, kill).then(function () {
+                var open = true;
+                var ch = {
+                    kind: 2, onframe: null, onclose: null, dropped: 0,
+                    send: function (frame) {
+                        if (!open || dc.readyState !== "open") return false;
+                        // ~64 KB queued means the path is congested: drop state instead of queueing it.
+                        if (dc.bufferedAmount < 65536) dc.send(frame);
+                        else ch.dropped++;
+                        return true;
+                    },
+                    close: function () { open = false; kill(); },
+                };
+                var ended = function () {
+                    if (!open) return;
+                    open = false;
+                    kill();
+                    if (ch.onclose) ch.onclose();
+                };
+                dc.onmessage = function (ev) { if (ch.onframe) ch.onframe(new Uint8Array(ev.data)); };
+                dc.onclose = ended;
+                pc.onconnectionstatechange = function () {
+                    if (pc.connectionState === "failed" || pc.connectionState === "closed") ended();
+                };
+                return ch;
+            }, function (err) {
+                kill();
+                throw err;
+            });
+        });
     },
 
     // Strings to C#: malloc'd UTF-8, freed right after the callback returns.
