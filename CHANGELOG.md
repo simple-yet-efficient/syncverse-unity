@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fast path for WebGL (pilot, still protocol 2): after joining, the room asks the server for a datagram side channel (`DatagramBindRequest` 0x0D → `DatagramBindResponse` 0x14, CONTRACT §2.13) and sends `Unreliable` view state over a **WebRTC data channel** (tried first) or **WebTransport** datagrams, whichever the server advertises in the new trailing `transports` byte and the browser supports (`serverCertificateHashes` when the server sends a `certHash`). Frames larger than `maxDatagramSize`, all reliable traffic and every failure stay on the WebSocket; a closed channel is rebound with backoff (1 s … 30 s, 8 tries). Servers without the side channel, the editor and non-WebGL players simply stay on the WebSocket.
+- `SyncVerseSettings.UseDatagrams` (default on; also in SyncVerse > Cloud Setup) and `SyncVerseRoom.UseDatagrams`. Read-outs: `SyncVerseRoom.Transport`, `TransportReason`, `OnTransportChanged`, `DatagramStats`, and the `SyncVerseTransportReadout` debug overlay component.
+- New message classes `DatagramBindRequest` / `DatagramBindResponse`, enums `DatagramBindStatus`, `DatagramTransport`; golden vectors and `CONTRACT.md` synced with the server.
+
 - `SyncVerseSettings.DefaultCloudUrl` is now `wss://realtime.syncverse.online` (was `wss://syncverse.aqaddoura.com`, which keeps serving `/master` and `/rooms/` for shipped builds, no redirect). Website links point at https://syncverse.online.
 
 ## 0.3.0

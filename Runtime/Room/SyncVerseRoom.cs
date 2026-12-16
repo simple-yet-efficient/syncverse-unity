@@ -58,6 +58,27 @@ namespace SyncVerse {
 
         float nextPingAt;
         bool pingInFlight;
+
+        // ---- datagram side channel (CONTRACT §2.13, pilot) -------------------------
+
+        /// <summary>Default for <see cref="UseDatagrams"/> of new rooms; <see cref="SyncVerseMaster.Connect(SyncVerseSettings)"/> sets it from <see cref="SyncVerseSettings.UseDatagrams"/>.</summary>
+        public static bool UseDatagramsByDefault = true;
+        /// <summary>
+        /// Send <c>Unreliable</c> view state over a datagram side channel (WebGL: WebRTC, then WebTransport) when the server
+        /// offers one. Read when the join succeeds. Everything else, and every fallback, uses the WebSocket.
+        /// </summary>
+        public bool UseDatagrams = UseDatagramsByDefault;
+        /// <summary>Where <c>Unreliable</c> state goes right now. Reliable traffic always uses the WebSocket.</summary>
+        public SyncVerseTransport Transport => datagrams != null ? datagrams.Transport : SyncVerseTransport.WebSocket;
+        /// <summary>Why <see cref="Transport"/> is what it is ("bound", "off", "unavailable on this platform", "no answer", "timeout", ...).</summary>
+        public string TransportReason => datagrams != null ? datagrams.Reason : (UseDatagrams ? "off" : "disabled");
+        /// <summary>Side-channel counters (received, rejected, dropped under congestion).</summary>
+        public DatagramStats DatagramStats => datagrams != null ? datagrams.Stats : default;
+        /// <summary>(transport, reason) when state moves onto a side channel or back to the WebSocket.</summary>
+        public event Action<SyncVerseTransport, string> OnTransportChanged;
+
+        DatagramLink datagrams;
+        internal IDatagramConnector DatagramConnector = DatagramConnectors.Default;
         uint pingSentAt;
 
         /// <summary>
@@ -225,6 +246,7 @@ namespace SyncVerse {
             bool wasConnected = State != RoomState.Disconnected;
             State = RoomState.Disconnected;
             SyncVerseRunner.OnTick -= Tick;
+            StopDatagrams ();
             Ping = -1;
             HasServerTime = false;
             LastRoundTrip = -1;
@@ -258,6 +280,10 @@ namespace SyncVerse {
 
         void Tick () {
             if (voiceGrants.Count > 0) ExpireVoiceGrants ();
+            if (datagrams != null) {
+                DatagramConnector.Pump ();
+                datagrams?.Tick ();
+            }
             if (client == null || State < RoomState.Connected || PingInterval <= 0f) return;
             if (Time.realtimeSinceStartup < nextPingAt) return;
             // A lost pong should not stall the probe forever; re-arm after two intervals.
@@ -470,7 +496,26 @@ namespace SyncVerse {
 
         internal void SendViewState (SyncVerseView view, bool reliable, ArraySegment<byte> payload) {
             if (State != RoomState.Joined) return;
-            Send (ViewMessage.Encode (reliable ? RoomMessageType.Reliable : RoomMessageType.Unreliable, LocalPlayer.Id, view.ViewId, payload));
+            var frame = ViewMessage.Encode (reliable ? RoomMessageType.Reliable : RoomMessageType.Unreliable, LocalPlayer.Id, view.ViewId, payload);
+            // Each frame takes exactly one path: the side channel when it is up and the frame fits, else the WebSocket.
+            if (!reliable && datagrams != null && datagrams.TrySend (frame)) return;
+            Send (frame);
+        }
+
+        void StartDatagrams () {
+            StopDatagrams ();
+            if (!UseDatagrams) return;
+            datagrams = new DatagramLink (DatagramConnector, Info.Server, (id) => Send (DatagramBindRequest.Encode (LocalPlayer.Id, id)), () => Time.realtimeSinceStartupAsDouble);
+            datagrams.OnFrame += HandleData;
+            datagrams.OnTransportChanged += (t, why) => OnTransportChanged?.Invoke (t, why);
+            datagrams.Start ();
+        }
+
+        void StopDatagrams () {
+            if (datagrams == null) return;
+            var d = datagrams;
+            datagrams = null;
+            d.Stop ();
         }
 
         // ---- ownership -------------------------------------------------------------
@@ -545,6 +590,7 @@ namespace SyncVerse {
             switch (msg) {
                 case PongResponse pong: HandlePong (pong); return;
                 case VoiceGrantResponse grant: HandleVoiceGrant (grant); return;
+                case DatagramBindResponse bind: datagrams?.HandleBindResponse (bind); return;
                 case JoinAsPlayerResponse res: HandleJoinResponse (res); return;
                 case PlayerJoinedEvent e: HandlePlayerJoined (e); return;
                 case PlayerLeftEvent e: HandlePlayerLeft (e); return;
@@ -572,6 +618,12 @@ namespace SyncVerse {
         }
 
         void HandleError (ErrorEvent e) {
+            // A server without the side channel answers DatagramBindRequest with InvalidMessage "Unknown message type 13";
+            // NotJoined can answer it too. Either way the room stays on the WebSocket; it is not an error for the game.
+            if (datagrams != null && datagrams.IsBindPending && IsBindRefusal (e, voiceGrants.Count > 0)) {
+                datagrams.HandleBindRefused (e.Code == RoomErrorCode.NotJoined ? "not joined" : "unsupported by server");
+                return;
+            }
             // Errors carry no request id. While a voice grant is outstanding, InvalidMessage ("Unknown message type 10"
             // from a server without voice grants) or NotJoined answers it: resolve with null so the caller falls back.
             if (voiceGrants.Count > 0 && (e.Code == RoomErrorCode.InvalidMessage || e.Code == RoomErrorCode.NotJoined)) {
@@ -595,6 +647,12 @@ namespace SyncVerse {
                     break;
             }
             OnError?.Invoke (e.Code, e.Message);
+        }
+
+        /// <summary>True when <paramref name="e"/> answers a DatagramBindRequest (not a voice grant also waiting).</summary>
+        internal static bool IsBindRefusal (ErrorEvent e, bool voiceGrantPending) {
+            if (e.Code == RoomErrorCode.InvalidMessage) return e.Message != null && e.Message.TrimEnd ().EndsWith ("type 13");
+            return e.Code == RoomErrorCode.NotJoined && !voiceGrantPending;
         }
 
         void HandleJoinResponse (JoinAsPlayerResponse res) {
@@ -631,6 +689,7 @@ namespace SyncVerse {
             State = RoomState.Joined;
             SyncVerseLog.Info ($"Room: joined as {LocalPlayer}, master is {MasterClient}");
             OnJoined?.Invoke ();
+            if (State == RoomState.Joined) StartDatagrams ();
         }
 
         void HandlePlayerJoined (PlayerJoinedEvent e) {

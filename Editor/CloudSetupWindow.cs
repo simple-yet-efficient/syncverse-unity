@@ -75,6 +75,7 @@ namespace SyncVerse.Editor {
                 EditorGUILayout.PropertyField (so.FindProperty (nameof (SyncVerseSettings.ServerUrl)), new GUIContent ("Server URL"));
             }
             EditorGUILayout.PropertyField (so.FindProperty (nameof (SyncVerseSettings.LogLevel)));
+            EditorGUILayout.PropertyField (so.FindProperty (nameof (SyncVerseSettings.UseDatagrams)), new GUIContent ("Use datagrams (WebGL)"));
             so.ApplyModifiedProperties ();
 
             EditorGUILayout.Space ();

@@ -24,11 +24,12 @@ Runtime/                      asmdef "SyncVerse" (references SimpleWebTransport 
   Core/        Protocol (Version 2, MaxFrameSize), SyncVerseStream (LE reader/writer), StringDictionary, RpcArgs, ConnectDiagnostics (/check after a refused handshake)
   Master/      MasterMessageType, MasterMessages (JSON DTOs, RoomInfo, RoomOptions), SyncVerseMaster (Connect / ConnectCloud, AuthToken / TokenProvider, lobby cache, ConnectToRoom)
   Room/        RoomMessageType, RoomMessages (binary frames), Player, SyncVerseRoom (join/leave, props, Instantiate/Destroy, views, RPCs, ownership)
+  Transport/   datagram side channel (CONTRACT §2.13): DatagramLink (bind → WebRTC, then WebTransport → rebind; port of syncverse-js bindDatagrams), WebGLDatagramConnector + Plugins/SyncVerseDatagram.jslib (port of syncverse-js datagram.ts), NullDatagramConnector elsewhere, SyncVerseTransportReadout (debug overlay)
   Views/       SyncVerseView, RpcTarget + [SyncRPC], RpcDispatcher (MethodInfo.Invoke, IL2CPP safe), Observables/ (SyncTransform, SyncTransformAdvanced, SyncAnimator, SyncRigidbody)
   SyncVerseRunner.cs          hidden singleton pumping every SimpleWebClient each frame; PumpAll() for editor tools
-  SyncVerseSettings.cs        ScriptableObject at Resources/SyncVerseSettings: Mode, AppId, Region, CloudUrl, ServerUrl, LogLevel
+  SyncVerseSettings.cs        ScriptableObject at Resources/SyncVerseSettings: Mode, AppId, Region, CloudUrl, ServerUrl, LogLevel, UseDatagrams
 Editor/                       asmdef SyncVerse.Editor: CloudSetupWindow (SyncVerse > Cloud Setup)
-Tests/Editor/                 EditMode tests: VectorTests (golden frames, rooms.json from the server), StreamTests, CloudTests
+Tests/Editor/                 EditMode tests: VectorTests (golden frames, rooms.json from the server), StreamTests, CloudTests, DatagramLinkTests
 ThirdParty/SimpleWebTransport vendored James-Frowen SimpleWebTransport 2.2.2 (MIT, own asmdef)
 Tools~/CompileCheck/          dotnet projects for headless build + tests
 CONTRACT.md                   wire protocol (identical copy in the server)
@@ -49,6 +50,7 @@ SyncVerseView  Update: if IsMine, every 1/SendRate s → observables.OnSerialize
 
 - One `SimpleWebClient` per connection; `SyncVerseRunner` drains their queues in `Update`, so every callback is on the main thread.
 - Remote prefabs are instantiated **inactive**, set up (`ViewId`, `Owner`, `InstantiationData`), then activated.
+- Datagrams (WebGL players only): after `OnJoined` the room binds (0x0d → 0x14) and, if the server's `transports` bits and the browser allow, moves `Unreliable` frames ≤ `maxDatagramSize` to a WebRTC data channel (tried first) or WebTransport. Everything else stays on the WebSocket; any failure (old server, `Unavailable`, 1.5 s bind / 4 s setup timeout) leaves state there too. A WebRTC failure re-binds before trying WebTransport (the token is single use). Channel events are queued and delivered from the room's tick. `SyncVerseRoom.Transport` / `TransportReason` / `OnTransportChanged` / `DatagramStats` expose it; `SyncVerseSettings.UseDatagrams` (default on) or `room.UseDatagrams = false` before joining turns it off. Editor and non-WebGL players report "unavailable on this platform" and never send the bind.
 - Scene views: non-zero `sceneViewId` (assigned in the editor by `OnValidate`); owner = master client, always.
 
 ## Cloud (protocol 2)

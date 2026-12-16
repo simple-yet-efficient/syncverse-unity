@@ -16,11 +16,15 @@ namespace SyncVerse {
         PingRequest = 0x09,
         /// <summary>Asks the room node for a short-lived signed voice grant (Voice Pro). Joined players only. Servers without it answer ErrorEvent(InvalidMessage).</summary>
         VoiceGrantRequest = 0x0a,
+        // 0x0b KickPlayer and 0x0c SetMasterClient are reserved for the eviction/kick change.
+        /// <summary>Asks for a datagram side channel for Unreliable state (CONTRACT §2.13, pilot). Joined players only. Older servers answer ErrorEvent(InvalidMessage).</summary>
+        DatagramBindRequest = 0x0d,
 
         // server → client responses
         JoinAsPlayerResponse = 0x11,
         PongResponse = 0x12,
         VoiceGrantResponse = 0x13,
+        DatagramBindResponse = 0x14,
 
         // server → client events
         PlayerJoinedEvent = 0x21,
@@ -57,6 +61,23 @@ namespace SyncVerse {
         Ok = 0,
         /// <summary>This server issues no voice grants (self-hosted, or voice not configured on the node).</summary>
         Unavailable = 1,
+    }
+
+    public enum DatagramBindStatus : byte {
+        /// <summary>The response carries a one-time token and the <see cref="DatagramTransport"/> bits it works on.</summary>
+        Ok = 0,
+        /// <summary>No datagram transport, or the bind was refused (rate limit, node busy). Stay on the WebSocket.</summary>
+        Unavailable = 1,
+    }
+
+    /// <summary>Bits of <see cref="DatagramBindResponse.Transports"/>: which side channels accept the bind token. Clients try only those.</summary>
+    [System.Flags]
+    public enum DatagramTransport : byte {
+        None = 0,
+        /// <summary>HTTP/3 WebTransport session at <see cref="DatagramBindResponse.Url"/> (already carries <c>?bind=&lt;token&gt;</c>).</summary>
+        WebTransport = 1,
+        /// <summary>WebRTC data channel signalled with <c>POST &lt;room origin&gt;/rtc?bind=&lt;token&gt;</c>.</summary>
+        WebRtc = 2,
     }
 
     /// <summary>Who may take a view. Scene views are always owned by the master client and behave as Fixed.</summary>
