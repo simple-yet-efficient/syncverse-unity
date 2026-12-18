@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+Additive; still wire protocol 2. `pingRtt` needs syncverse-server 0.4.0+ (feature-detected); the datagram side channel needs a server that advertises it, and native WebRTC additionally needs `com.unity.webrtc` 3.0+ (Unity 6) plus `SyncVerseSettings.NativeWebRtc`. Everything else stays on the WebSocket as before.
 
 - Server feature `pingRtt` (syncverse-server 0.5.0, main ff0f890): `PingRequest` may carry the last round trip as a trailing u16 (`PingRequest.LastRttMs`, -1 when absent). `SyncVerseMaster.ConnectToRoom` sets `SyncVerseRoom.SendRttInPings` when the Welcome lists `pingRtt`, so the relay knows each player's latency. Servers without it get the old frame.
 - `CONTRACT.md` and golden vectors synced with syncverse-server main (latest-wins Unreliable, BufferLimit still relays, `pingRtt`, `telemetry`, per-view rate cap; vector `Ping.LastRtt`).
