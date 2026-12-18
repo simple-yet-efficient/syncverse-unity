@@ -10,7 +10,9 @@ namespace SyncVerse {
     /// <item>The bind round trip (<see cref="BindTimeoutSeconds"/>, 1.5 s) and the channel setup (<see cref="ConnectTimeoutMs"/>, 4 s) have separate budgets.</item>
     /// <item>The bind token is single use: when WebRTC fails after signalling, WebTransport gets a fresh bind.</item>
     /// <item>A channel that closes is rebound after 1 s, 2 s, 4 s ... 30 s, at most 8 tries in a row (reset after 10 s of uptime).</item>
-    /// <item>A first bind that fails is not retried: the room stays on the WebSocket.</item>
+    /// <item>A first bind that fails (no answer, timeout, every channel failing) is tried once more after
+    /// <see cref="FirstRetrySeconds"/> (2 s), with a fresh bind. A server that answers Unavailable or refuses the bind,
+    /// and a runtime or server with no transport in common, are final: the room stays on the WebSocket.</item>
     /// </list>
     /// </summary>
     internal sealed class DatagramLink {
@@ -21,6 +23,8 @@ namespace SyncVerse {
 
         public float BindTimeoutSeconds = 1.5f;
         public int ConnectTimeoutMs = 4000;
+        /// <summary>Delay before the one retry of a failed first bind.</summary>
+        public float FirstRetrySeconds = 2f;
 
         public SyncVerseTransport Transport => channel != null ? channel.Kind : SyncVerseTransport.WebSocket;
         /// <summary>Why <see cref="Transport"/> is what it is: "bound", "off", "unavailable", "no answer", "timeout", "channel closed", ...</summary>
@@ -55,6 +59,8 @@ namespace SyncVerse {
         DatagramTransport tried;
         DatagramBindResponse lastResponse;
         bool rebindCycle;
+        bool firstRetryUsed;
+        bool retryIsFirst;
         string lastFailure;
         double retryAt = -1;
         int attempt;
@@ -73,6 +79,8 @@ namespace SyncVerse {
             if (running) return;
             running = true;
             attempt = 0;
+            firstRetryUsed = false;
+            retryIsFirst = false;
             BeginCycle (false);
         }
 
@@ -82,6 +90,7 @@ namespace SyncVerse {
             pendingRequestId = 0;
             retryAt = -1;
             attempt = 0;
+            retryIsFirst = false;
             CancelConnecting ();
             Retire ();
             Reason = "off";
@@ -111,7 +120,10 @@ namespace SyncVerse {
             }
             if (retryAt >= 0 && now >= retryAt) {
                 retryAt = -1;
-                if (channel == null && connecting == null && pendingRequestId == 0) BeginCycle (true);
+                // The first-bind retry is a first cycle again: if it fails too, the room stays on the WebSocket.
+                bool rebind = !retryIsFirst;
+                retryIsFirst = false;
+                if (channel == null && connecting == null && pendingRequestId == 0) BeginCycle (rebind);
             }
         }
 
@@ -120,13 +132,14 @@ namespace SyncVerse {
             if (!running || pendingRequestId == 0 || res.RequestId != pendingRequestId) return false;
             pendingRequestId = 0;
             if (res.Status != DatagramBindStatus.Ok || res.Transports == DatagramTransport.None) {
-                Fail ("unavailable");
+                Fail ("unavailable", false);
                 return true;
             }
             lastResponse = res;
             var kind = Pick (res);
             if (kind == SyncVerseTransport.WebSocket) {
-                Fail (lastFailure ?? "no common transport");
+                if (lastFailure != null) Fail (lastFailure);
+                else Fail ("no common transport", false);
                 return true;
             }
             tried |= Bit (kind);
@@ -157,7 +170,7 @@ namespace SyncVerse {
         public void HandleBindRefused (string why) {
             if (!running || pendingRequestId == 0) return;
             pendingRequestId = 0;
-            Fail (why);
+            Fail (why, false);
         }
 
         // ---- internals ---------------------------------------------------------
@@ -172,7 +185,7 @@ namespace SyncVerse {
 
         void RequestBind () {
             if (connector.Supported == DatagramTransport.None) {
-                Fail ("unavailable on this platform");
+                Fail ("unavailable on this platform", false);
                 return;
             }
             uint id = ++nextRequestId;
@@ -239,12 +252,18 @@ namespace SyncVerse {
             OnTransportChanged?.Invoke (ch.Kind, Reason);
         }
 
-        void Fail (string why) {
+        /// <param name="retryable">False for answers that will not change (Unavailable, refused, nothing in common).</param>
+        void Fail (string why, bool retryable = true) {
             if (!running) return;
             Reason = why;
             SyncVerseLog.Info ($"Room: Unreliable state stays on the WebSocket ({why})");
             OnTransportChanged?.Invoke (SyncVerseTransport.WebSocket, why);
             if (rebindCycle) ScheduleRebind ();
+            else if (retryable && !firstRetryUsed && retryAt < 0) {
+                firstRetryUsed = true;
+                retryIsFirst = true;
+                retryAt = clock () + FirstRetrySeconds;
+            }
         }
 
         void ScheduleRebind () {

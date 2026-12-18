@@ -4,6 +4,7 @@
 
 - Server feature `pingRtt` (syncverse-server 0.5.0, main ff0f890): `PingRequest` may carry the last round trip as a trailing u16 (`PingRequest.LastRttMs`, -1 when absent). `SyncVerseMaster.ConnectToRoom` sets `SyncVerseRoom.SendRttInPings` when the Welcome lists `pingRtt`, so the relay knows each player's latency. Servers without it get the old frame.
 - `CONTRACT.md` and golden vectors synced with syncverse-server main (latest-wins Unreliable, BufferLimit still relays, `pingRtt`, `telemetry`, per-view rate cap; vector `Ping.LastRtt`).
+- Datagram side channel: a first bind that fails (no answer, timeout, every channel failing) is tried once more after 2 s with a fresh bind, WebRTC first again (`DatagramLink.FirstRetrySeconds`). Unavailable, a refused bind and no transport in common stay final. Before, one lost bind kept the room on the WebSocket for the whole session.
 
 ## 0.4.0
 
