@@ -139,14 +139,66 @@ namespace SyncVerse.Tests {
         }
 
         [Test]
-        public void EveryTransportFailingStaysOnTheWebSocketWithoutRetrying () {
+        public void AFailedFirstBindIsRetriedOnceAfterTwoSeconds () {
             link.Start ();
             link.HandleBindResponse (Ok (binds[0], DatagramTransport.WebRtc));
             connector.Last.OnFail ("timeout");
             Assert.AreEqual (1, binds.Count);
             Assert.AreEqual ("timeout", link.Reason);
+            Tick (1.9);
+            Assert.AreEqual (1, binds.Count, "not before the delay");
+            Tick (0.2);
+            Assert.AreEqual (2, binds.Count, "one retry with a fresh bind");
+            link.HandleBindResponse (Ok (binds[1], DatagramTransport.WebRtc));
+            Assert.AreEqual (SyncVerseTransport.WebRtc, connector.Opened[1].kind, "WebRTC first again");
+            connector.Last.OnFail ("timeout");
             Tick (60);
-            Assert.AreEqual (1, binds.Count, "a first bind that fails is not retried");
+            Assert.AreEqual (2, binds.Count, "only once");
+            Assert.AreEqual (SyncVerseTransport.WebSocket, link.Transport);
+        }
+
+        [Test]
+        public void TheFirstBindRetryCanSucceed () {
+            link.Start ();
+            Tick (1.6);
+            Assert.AreEqual ("no answer", link.Reason);
+            Tick (2.1);
+            Assert.AreEqual (2, binds.Count);
+            link.HandleBindResponse (Ok (binds[1], DatagramTransport.WebTransport | DatagramTransport.WebRtc));
+            connector.Last.OnOpen ();
+            Assert.AreEqual (SyncVerseTransport.WebRtc, link.Transport);
+            CollectionAssert.AreEqual (new[] { "WebSocket:no answer", "WebRtc:bound" }, changes);
+        }
+
+        [Test]
+        public void FinalAnswersAreNotRetried () {
+            link.Start ();
+            link.HandleBindResponse (new DatagramBindResponse (0, binds[0], DatagramBindStatus.Unavailable, "", "", 0, "", DatagramTransport.None));
+            Tick (60);
+            Assert.AreEqual (1, binds.Count, "Unavailable");
+
+            link.Stop ();
+            binds.Clear ();
+            link.Start ();
+            link.HandleBindRefused ("unsupported by server");
+            Tick (60);
+            Assert.AreEqual (1, binds.Count, "refused");
+
+            link.Stop ();
+            binds.Clear ();
+            link.Start ();
+            link.HandleBindResponse (Ok (binds[0], DatagramTransport.WebTransport, url: ""));
+            Tick (60);
+            Assert.AreEqual (1, binds.Count, "nothing in common");
+        }
+
+        [Test]
+        public void StopCancelsTheFirstBindRetry () {
+            link.Start ();
+            Tick (1.6);
+            link.Stop ();
+            Tick (60);
+            Assert.AreEqual (1, binds.Count);
         }
 
         [Test]

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Server feature `pingRtt` (syncverse-server 0.5.0, main ff0f890): `PingRequest` may carry the last round trip as a trailing u16 (`PingRequest.LastRttMs`, -1 when absent). `SyncVerseMaster.ConnectToRoom` sets `SyncVerseRoom.SendRttInPings` when the Welcome lists `pingRtt`, so the relay knows each player's latency. Servers without it get the old frame.
+- `CONTRACT.md` and golden vectors synced with syncverse-server main (latest-wins Unreliable, BufferLimit still relays, `pingRtt`, `telemetry`, per-view rate cap; vector `Ping.LastRtt`).
+- Datagram side channel: a first bind that fails (no answer, timeout, every channel failing) is tried once more after 2 s with a fresh bind, WebRTC first again (`DatagramLink.FirstRetrySeconds`). Unavailable, a refused bind and no transport in common stay final. Before, one lost bind kept the room on the WebSocket for the whole session.
 - Native WebRTC side channel (Android, iOS, Windows, macOS, Linux, editor), opt-in: install `com.unity.webrtc` 3.0+ (Unity 6; it supports all of those platforms) and turn on `SyncVerseSettings.NativeWebRtc` (or `SyncVerseRoom.NativeWebRtcByDefault`). The room then opens the same unordered, no-retransmit data channel as the browser SDKs (offer to `POST <room origin>/rtc?bind=<token>`, full answer, no trickle) and falls back to the WebSocket on any failure. Without the package the SDK compiles as before (the `SYNCVERSE_WEBRTC` version define is unset) and state stays on the WebSocket. Native players have no WebTransport. `NativeWebRtcDatagramConnector.IceServers` sets ICE servers (default none). `Tools~/compile-check.sh` compiles it against the package when `WEBRTC_PKG` points at an unpacked copy.
 
 ## 0.4.0

@@ -94,6 +94,16 @@
       }
     },
     {
+      "name": "Ping.LastRtt",
+      "hex": "0900020000286beebb00",
+      "decoded": {
+        "type": 9,
+        "ownerId": 2,
+        "clientTime": 4000000000,
+        "lastRttMs": 187
+      }
+    },
+    {
       "name": "Pong",
       "hex": "1200020000286bee40e20100",
       "decoded": {
@@ -467,11 +477,13 @@
       "json": {
         "type": 48,
         "protocol": 2,
-        "serverVersion": "0.3.0",
+        "serverVersion": "0.4.0",
         "features": [
           "idleEvict",
           "kickPlayer",
-          "setMasterClient"
+          "setMasterClient",
+          "pingRtt",
+          "telemetry"
         ]
       }
     },
