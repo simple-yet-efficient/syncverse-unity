@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
-Additive; still wire protocol 2. Needs server 0.3.0 for the new calls; check `SyncVerseMaster.HasFeature`.
+Additive; still wire protocol 2. Kick and SetMasterClient need a server with those features (syncverse-server main from 811787f, `SERVER_VERSION` 0.3.0); check `SyncVerseMaster.HasFeature`. The datagram side channel needs a server that advertises it and otherwise stays on the WebSocket.
 
 - `SyncVerseRoom.KickPlayer (Player, byte reason = 0)` (master client only, `KickPlayer` 0x0B). The kicked client gets `OnKickedByMaster (kicker, reason, rejoinBlockedSeconds)` from `KickedEvent` (0x2B) and the server closes it (4009, `Protocol.CloseKickedByMaster`); its rejoin to that room answers `JoinAsPlayerResponseStatus.Kicked` (5) until the block runs out.
 - `SyncVerseRoom.SetMasterClient (Player)` (master client only, `SetMasterClient` 0x0C): hands the master role over; `OnMasterClientChanged` fires everywhere.
