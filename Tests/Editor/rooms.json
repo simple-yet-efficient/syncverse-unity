@@ -153,6 +153,30 @@
       }
     },
     {
+      "name": "DatagramBindRequest",
+      "hex": "0d00020007000000",
+      "decoded": {
+        "type": 13,
+        "ownerId": 2,
+        "requestId": 7
+      }
+    },
+    {
+      "name": "DatagramBindResponse",
+      "hex": "140002000700000000230068747470733a2f2f6c6f63616c686f73743a393434332f77743f62696e643d414145430400414145434c0408003371322b37773d3d01",
+      "decoded": {
+        "type": 20,
+        "ownerId": 2,
+        "requestId": 7,
+        "status": 0,
+        "url": "https://localhost:9443/wt?bind=AAEC",
+        "token": "AAEC",
+        "maxDatagramSize": 1100,
+        "certHash": "3q2+7w==",
+        "transports": 1
+      }
+    },
+    {
       "name": "JoinAsPlayerResponse",
       "hex": "11000700000001000100010004006d6f64650300666661010003006d617005006172656e61",
       "decoded": {

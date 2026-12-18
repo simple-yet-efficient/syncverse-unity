@@ -133,6 +133,20 @@ namespace SyncVerse.Tests {
                     Assert.AreEqual (expected.Value<string> ("grant"), m.Grant);
                     encoded = VoiceGrantResponse.Encode (m.OwnerId, m.RequestId, m.Status, m.Grant);
                     break;
+                case DatagramBindRequest m:
+                    Assert.AreEqual (expected.Value<uint> ("requestId"), m.RequestId);
+                    encoded = DatagramBindRequest.Encode (m.OwnerId, m.RequestId);
+                    break;
+                case DatagramBindResponse m:
+                    Assert.AreEqual (expected.Value<uint> ("requestId"), m.RequestId);
+                    Assert.AreEqual ((DatagramBindStatus) expected.Value<int> ("status"), m.Status);
+                    Assert.AreEqual (expected.Value<string> ("url"), m.Url);
+                    Assert.AreEqual (expected.Value<string> ("token"), m.Token);
+                    Assert.AreEqual (expected.Value<int> ("maxDatagramSize"), m.MaxDatagramSize);
+                    Assert.AreEqual (expected.Value<string> ("certHash"), m.CertHash);
+                    Assert.AreEqual ((DatagramTransport) expected.Value<int> ("transports"), m.Transports);
+                    encoded = DatagramBindResponse.Encode (m.OwnerId, m.RequestId, m.Status, m.Url, m.Token, m.MaxDatagramSize, m.CertHash, m.Transports);
+                    break;
                 case KickPlayerRequest m:
                     Assert.AreEqual (expected.Value<int> ("targetPlayerId"), m.TargetPlayerId);
                     Assert.AreEqual (expected.Value<int> ("reason"), m.Reason);
