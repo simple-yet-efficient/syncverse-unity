@@ -53,6 +53,12 @@ namespace SyncVerse {
         public int Ping { get; private set; } = -1;
         /// <summary>The most recent raw round-trip time in ms.</summary>
         public int LastRoundTrip { get; private set; } = -1;
+        /// <summary>
+        /// Append <see cref="LastRoundTrip"/> to each ping (server feature "pingRtt", relay 0.4.0) so the server knows
+        /// this player's latency. Set by <see cref="SyncVerseMaster.ConnectToRoom"/> from the Welcome; leave false
+        /// for older servers.
+        /// </summary>
+        public bool SendRttInPings;
         /// <summary>Fires after every pong with the smoothed <see cref="Ping"/>.</summary>
         public event Action<int> OnPingUpdated;
 
@@ -297,7 +303,7 @@ namespace SyncVerse {
             pingSentAt = NowMs;
             pingInFlight = true;
             nextPingAt = Time.realtimeSinceStartup + PingInterval;
-            Send (PingRequest.Encode (LocalPlayer.Id, pingSentAt));
+            Send (PingRequest.Encode (LocalPlayer.Id, pingSentAt, SendRttInPings ? LastRoundTrip : -1));
         }
 
         void HandlePong (PongResponse pong) {

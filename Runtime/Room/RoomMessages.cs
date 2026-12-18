@@ -53,7 +53,10 @@ namespace SyncVerse {
                 case RoomMessageType.TransferOwnership: return new TransferOwnershipRequest (ownerId, s.ReadUInt32 (), s.ReadUInt16 ());
                 case RoomMessageType.RequestOwnership: return new RequestOwnershipRequest (ownerId, s.ReadUInt32 ());
                 case RoomMessageType.SetRoomOptions: return new SetRoomOptionsRequest (ownerId, s.ReadBool (), s.ReadBool ());
-                case RoomMessageType.PingRequest: return new PingRequest (ownerId, s.ReadUInt32 ());
+                case RoomMessageType.PingRequest: {
+                    uint clientTime = s.ReadUInt32 ();
+                    return new PingRequest (ownerId, clientTime, s.Remaining >= 2 ? s.ReadUInt16 () : -1);
+                }
                 case RoomMessageType.PongResponse: return new PongResponse (ownerId, s.ReadUInt32 (), s.ReadUInt32 ());
                 case RoomMessageType.VoiceGrantRequest: return new VoiceGrantRequest (ownerId, s.ReadUInt32 ());
                 case RoomMessageType.VoiceGrantResponse: return new VoiceGrantResponse (ownerId, s.ReadUInt32 (), (VoiceGrantStatus) s.ReadByte (), s.ReadString ());
@@ -168,14 +171,23 @@ namespace SyncVerse {
         }
     }
 
-    /// <summary>Round-trip probe. ClientTime is opaque to the server and echoed in the pong.</summary>
+    /// <summary>
+    /// Round-trip probe. ClientTime is opaque to the server and echoed in the pong. With server feature "pingRtt"
+    /// (0.4.0) the client may append its last round trip as a trailing u16 (<see cref="LastRttMs"/>, -1 = absent).
+    /// </summary>
     public sealed class PingRequest : RoomMessage {
         public readonly uint ClientTime;
-        public PingRequest (ushort ownerId, uint clientTime) : base (RoomMessageType.PingRequest, ownerId) { ClientTime = clientTime; }
+        public readonly int LastRttMs;
+        public PingRequest (ushort ownerId, uint clientTime, int lastRttMs = -1) : base (RoomMessageType.PingRequest, ownerId) {
+            ClientTime = clientTime;
+            LastRttMs = lastRttMs;
+        }
 
-        public static ArraySegment<byte> Encode (ushort ownerId, uint clientTime) {
+        /// <param name="lastRttMs">Below 0: not sent (the frame is the pre-0.4.0 one). Clamped to 65535.</param>
+        public static ArraySegment<byte> Encode (ushort ownerId, uint clientTime, int lastRttMs = -1) {
             var s = BeginWrite (RoomMessageType.PingRequest, ownerId);
             s.Write (clientTime);
+            if (lastRttMs >= 0) s.Write ((ushort) Math.Min (lastRttMs, 65535));
             return s.ToArraySegment ();
         }
     }
