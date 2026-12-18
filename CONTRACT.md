@@ -18,7 +18,7 @@ Source of truth in code: `src/roomMessages/*.ts`, `src/masterMessages/*.ts` (ser
 | Frame limit | `MAX_PAYLOAD`, default 64 KiB. uWS closes the socket on a bigger frame. Client `Protocol.MaxFrameSize` matches the default. |
 | Send queue | Rooms: `MAX_BACKPRESSURE`, default 4 MiB queued per socket. A socket above it is closed by the server (abnormal close, no `ErrorEvent`); the client rejoins and gets the replay again. Before this, uWS silently dropped frames above 64 KiB queued and kept the socket open. |
 | Frame kind | **Everything is a binary frame**, master JSON included. The WebGL transport ignores text frames. |
-| Idle / pings | Server: `idleTimeout = 0`, no WebSocket-level pings. Rooms: a socket that has sent at least one `PingRequest` and then nothing at all (no ping, no frame) for `ROOM_IDLE_EVICT_MS` (default 10 s; 0 = off) is closed with **4008** `idle` (§2.6). Sockets that never pinged are never evicted. |
+| Idle / pings | Server: `idleTimeout = 0`, no WebSocket-level pings. Rooms: a socket that has sent at least one `PingRequest` and then nothing at all (no ping, no frame) for `ROOM_IDLE_EVICT_MS` (default 20 s since server 0.3.1, 10 s on 0.3.0; 0 = off) is closed with **4008** `idle` (§2.6). Sockets that never pinged are never evicted. |
 | Compression | Disabled (frames are tiny; SimpleWebTransport never negotiates it). |
 | Query params | `/master?appId=&token=&protocol=` and `/rooms/<id>?ticket=`. Query strings because WebGL cannot set headers. Self-hosted servers ignore `appId`/`token`/`protocol`; `ticket` is required only by servers in node mode (cloud). |
 | Integers | Little-endian. |
@@ -41,12 +41,12 @@ Two encodings:
 Right after the socket opens, the server sends:
 
 ```json
-{ "type": 48, "protocol": 2, "serverVersion": "0.3.0", "features": ["idleEvict", "kickPlayer", "setMasterClient"] }
+{ "type": 48, "protocol": 2, "serverVersion": "0.4.0", "features": ["idleEvict", "kickPlayer", "setMasterClient", "pingRtt", "telemetry"] }
 ```
 
 `type` 48 = `Welcome` (0x30). The client compares `protocol` with its own `Protocol.Version` and disconnects on mismatch (`OnConnectFailed`). The client only reports "connected" after this frame. Cloud servers add `"region": "eu"`.
 
-`features` (server 0.3.0+) lists additive rooms-channel features, so clients can feature-detect without a protocol bump. Absent = none of them. Current values: `idleEvict` (close 4008 on silence after pinging), `kickPlayer` (`KickPlayer` 0x0b / `KickedEvent` 0x2b / close 4009 / join status `Kicked`), `setMasterClient` (`SetMasterClient` 0x0c). Older servers answer an unknown request with `ErrorEvent(InvalidMessage, "Unknown message type N")` and keep the socket.
+`features` (server 0.3.0+) lists additive rooms-channel features, so clients can feature-detect without a protocol bump. Absent = none of them. Current values: `idleEvict` (close 4008 on silence after pinging), `kickPlayer` (`KickPlayer` 0x0b / `KickedEvent` 0x2b / close 4009 / join status `Kicked`), `setMasterClient` (`SetMasterClient` 0x0c), `pingRtt` (server 0.4.0: `PingRequest` may carry a trailing `u16 lastRttMs`, §2.6), `telemetry` (server 0.4.0, only when the server has `TELEMETRY_DIR`: `POST /telemetry` net-stat beacons, §1.7). A client uses a feature only after it sees its string. Older servers answer an unknown request with `ErrorEvent(InvalidMessage, "Unknown message type N")` and keep the socket.
 
 **Refused connections.** Refusals happen **before** the WebSocket exists: the upgrade is answered with an HTTP error, so a refused client costs the server nothing.
 
@@ -179,6 +179,23 @@ Hidden rooms are still found by id or name.
 
 ---
 
+
+### 1.7 Telemetry beacons (feature `telemetry`, server 0.4.0)
+
+`POST /telemetry` on the server's HTTP base (same host as `/master`), body JSON (sent as `text/plain` by
+`navigator.sendBeacon`, at most 8 KiB, about one per 30 s per client; more than one per 5 s per address gets 429):
+
+```json
+{ "game": "flaming-potato", "sdk": "js", "sdkVersion": "0.3.0", "device": "mobile",
+  "stats": { "fps": 57, "sendHz": 19.6, "ping": { "p50": 92, "p95": 240, "max": 610 }, "gaps250": 3 } }
+```
+
+`game` (required, `[\w .:/@+-]{1,64}`), `sdk`, `sdkVersion`, `device` and `stats` (numbers, one level of nesting, at
+most 64 keys) are kept; everything else is dropped, and the server never stores a player id, name, props or address.
+It adds the time and the country from `CF-IPCountry` / `X-Country-Code` (when `TRUST_PROXY`), and appends one line to
+`<TELEMETRY_DIR>/telemetry-YYYY-MM-DD.jsonl`. Answers: 204 stored, 400 unusable body, 413 too large, 429 rate limited.
+CORS allows any origin.
+
 ## 2. Rooms channel (`/rooms/:roomId`) — binary
 
 ### 2.1 Upgrade
@@ -235,7 +252,7 @@ View messages (`0x31..0x37`):
 | TransferOwnership | 0x06 | C→S | `u32 viewId, u16 newOwnerId` |
 | RequestOwnership | 0x07 | C→S | `u32 viewId` |
 | SetRoomOptions | 0x08 | C→S | `u8 isOpen, u8 isVisible` (master only) |
-| PingRequest (server: `Ping`) | 0x09 | C→S | `u32 clientTime` (opaque; allowed before joining, `ownerId` not checked) |
+| PingRequest (server: `Ping`) | 0x09 | C→S | `u32 clientTime` (opaque; allowed before joining, `ownerId` not checked), then optionally `u16 lastRttMs` (only when Welcome lists `pingRtt`) |
 | VoiceGrantRequest | 0x0a | C→S | `u32 requestId` (opaque, echoed). Joined players only. Additive (protocol stays 2) |
 | KickPlayer | 0x0b | C→S | `u16 targetPlayerId, u8 reason` (master only; `reason` opaque, 0 = none). Additive, feature `kickPlayer` |
 | SetMasterClient | 0x0c | C→S | `u16 newMasterId` (master only). Additive, feature `setMasterClient` |
@@ -293,7 +310,7 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
 
 **LeaveRequest** — server closes the socket with `1000`; the close path does the cleanup (§3).
 
-**PingRequest** — answered immediately with `PongResponse` to the sender only, even before joining (`ownerId` in the pong = the sender's player id, 0 for viewers). `clientTime` is opaque to the server and echoed untouched; `serverTime` is the server's monotonic clock (`performance.now()`) in ms as u32. The Unity SDK smooths the round trip (`Ping = 0.7·old + 0.3·new`), ignores pongs that do not match the outstanding probe, and also keeps the raw `LastRoundTrip`.
+**PingRequest** — answered immediately with `PongResponse` to the sender only, even before joining (`ownerId` in the pong = the sender's player id, 0 for viewers). `clientTime` is opaque to the server and echoed untouched. With feature `pingRtt` the client appends its last measured round trip as `u16 lastRttMs` (ms, clamped to 65535); the server records it per connection and in `syncverse_client_rtt_ms`, and answers exactly as without it. Servers before 0.4.0 ignore the extra bytes, but clients send them only to servers that advertise `pingRtt`; `serverTime` is the server's monotonic clock (`performance.now()`) in ms as u32. The Unity SDK smooths the round trip (`Ping = 0.7·old + 0.3·new`), ignores pongs that do not match the outstanding probe, and also keeps the raw `LastRoundTrip`.
 
 **KickPlayer** — master client only (`NotMasterClient`, socket kept); unknown target → `UnknownPlayer`; the master itself → `InvalidTarget` (send `LeaveRequest`). The target gets `KickedEvent(ownerId = master, reason, rejoinBlockedSeconds)` and its socket is closed with **4009** `kicked by host`; the close path does the leave (`PlayerLeftEvent` to everyone else). For `KICK_BAN_MS` (default 10 min; 0 = no block) the room answers that client's `JoinAsPlayerRequest` with status `Kicked`; it may still open a socket and watch as a viewer. The ban matches the token identity (`sub`, cloud tokens) when the kicked player had one; otherwise it matches the **client address** (`X-Forwarded-For` first hop behind a proxy), so other players behind the same NAT (same Wi-Fi, carrier NAT) are refused for the same time, and a client on a new address (mobile data vs Wi-Fi) is not. Bans live in the room and end with it. Older servers answer `ErrorEvent(InvalidMessage)`.
 
@@ -303,11 +320,11 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
 
 **DatagramBindRequest** — joined players only (viewers get `NotJoined`). See §2.13. Older servers answer `ErrorEvent(InvalidMessage, "Unknown message type 13")`; clients treat that, `Unavailable` and a timeout the same way: stay on the WebSocket.
 
-**Instantiate** — `viewCreator(viewId)` (high 16 bits) must equal the sender's id (`InvalidMessage`); the id must be new (`InvalidMessage`); the buffered log must have room (`BufferLimit`). Registers the view (owner = sender, `ownershipMode` from the payload), appends the frame to the log, relays to everyone else. Server-side the payload beyond `ownershipMode` is opaque; the Unity client uses `prefab` as a `Resources` path, applies `position`/`rotation`, and exposes `data` as `SyncVerseView.InstantiationData`.
+**Instantiate** — `viewCreator(viewId)` (high 16 bits) must equal the sender's id (`InvalidMessage`); the id must be new (`InvalidMessage`); when the buffered log is full the view is still registered and relayed, but not buffered for late joiners, and only the sender gets `BufferLimit` (server 0.3.1; 0.3.0 refused the view). Registers the view (owner = sender, `ownershipMode` from the payload), appends the frame to the log, relays to everyone else. Server-side the payload beyond `ownershipMode` is opaque; the Unity client uses `prefab` as a `Resources` path, applies `position`/`rotation`, and exposes `data` as `SyncVerseView.InstantiationData`.
 
 **Destroy** — scene views cannot be destroyed (`OwnershipDenied`); unknown view → `UnknownView`; sender must be the owner or the master client (`NotOwner`). Unregisters the view, removes **every** log entry for that view (Instantiate and RPCs from anyone), relays to everyone else.
 
-**Unreliable / Reliable** — sender must own the view (`NotOwner`; scene views → must be master client; unknown → `UnknownView`). `Reliable` is relayed to every other connection. `Unreliable` skips receivers whose socket has backpressure (`getBufferedAmount() > 0`) — that is the whole "unreliable" semantic over TCP.
+**Unreliable / Reliable** — sender must own the view (`NotOwner`; scene views → must be master client; unknown → `UnknownView`). `Reliable` is relayed to every other connection. `Unreliable` is **latest wins** per receiver (server 0.3.1): a receiver whose send queue holds at most `UNRELIABLE_QUEUE_BYTES` (default 8 KiB) gets the frame at once; above that, the relay keeps only the newest undelivered frame per view for that receiver and sends it when the socket drains. Frames are never modified, Unreliable frames of one view are never reordered, a queued Unreliable frame is discarded when a newer `Reliable` frame of the same view goes out (or the view is destroyed or changes owner), and the last frame of a view that stops moving is always delivered. (0.3.0 and older simply skipped receivers with any backpressure, which could lose a view's final state.) Server 0.4.0 also meters state frames per view (`VIEW_RATE_LIMIT`, token bucket `VIEW_RATE_HZ` 60 / `VIEW_RATE_BURST` 10): `count` (default) only counts frames over the rate in `syncverse_view_rate_exceeded_total`; `drop` holds back frames over the rate and relays only the newest of them once the bucket refills.
 
 **TransferOwnership** — scene view → `OwnershipDenied`; unknown view → `UnknownView`; unknown target player → `UnknownPlayer`. Allowed when the sender is the current owner, **or** the master client, **or** the view's mode is `Takeover` and `newOwnerId` is the sender. No-op if the owner is unchanged. Otherwise the server rewrites the owner (view registry and the `ownerId` header of every log entry for the view) and broadcasts `OwnershipChangedEvent` to **everyone including the sender**.
 
@@ -325,7 +342,7 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
      args: argCount × (u8 tag, payload)
 ```
 
-Any player may call an RPC on any known view (instantiated or scene); unknown view → `UnknownView`. Buffered types (`BufferedRPC`, `LastBufferedRPC`) accept only targets `Others` or `All` (`InvalidTarget`) and must fit the log (`BufferLimit`). `Player` target with an unknown id → `UnknownPlayer`. `MasterClient` with no master (empty room) is dropped silently.
+Any player may call an RPC on any known view (instantiated or scene); unknown view → `UnknownView`. Buffered types (`BufferedRPC`, `LastBufferedRPC`) accept only targets `Others` or `All` (`InvalidTarget`) and are buffered while the log has room; when it is full the RPC is still relayed and only the sender gets `BufferLimit` (server 0.3.1; 0.3.0 dropped it). `Player` target with an unknown id → `UnknownPlayer`. `MasterClient` with no master (empty room) is dropped silently.
 
 Argument tags (`RpcArgType`), payloads use the primitive encodings above:
 
@@ -378,7 +395,7 @@ One ordered list per room. Entries: `{ ownerId, viewId, kind: instantiate | rpc,
 | `Destroy` | remove every entry with that `viewId` |
 | `TransferOwnership` | rewrite `ownerId` (and the frame header) of that view's entries |
 | player leaves | remove every entry whose `ownerId` is that player (their views and the RPCs they sent) |
-| append beyond `BUFFER_LOG_LIMIT` | refused with `BufferLimit` |
+| append beyond `BUFFER_LOG_LIMIT` | not buffered; still relayed; sender gets `BufferLimit` (0.3.1) |
 
 Consequence: a late joiner sees exactly the objects that still exist, owned by whoever owns them now, plus the buffered RPCs of players still present, in original order.
 

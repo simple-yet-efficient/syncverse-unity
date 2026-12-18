@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Server feature `pingRtt` (syncverse-server 0.5.0, main ff0f890): `PingRequest` may carry the last round trip as a trailing u16 (`PingRequest.LastRttMs`, -1 when absent). `SyncVerseMaster.ConnectToRoom` sets `SyncVerseRoom.SendRttInPings` when the Welcome lists `pingRtt`, so the relay knows each player's latency. Servers without it get the old frame.
+- `CONTRACT.md` and golden vectors synced with syncverse-server main (latest-wins Unreliable, BufferLimit still relays, `pingRtt`, `telemetry`, per-view rate cap; vector `Ping.LastRtt`).
+
 ## 0.4.0
 
 Additive; still wire protocol 2. Kick and SetMasterClient need a server with those features (syncverse-server main from 811787f, `SERVER_VERSION` 0.3.0); check `SyncVerseMaster.HasFeature`. The datagram side channel needs a server that advertises it and otherwise stays on the WebSocket.

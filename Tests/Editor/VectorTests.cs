@@ -116,7 +116,8 @@ namespace SyncVerse.Tests {
                     break;
                 case PingRequest m:
                     Assert.AreEqual (expected.Value<uint> ("clientTime"), m.ClientTime);
-                    encoded = PingRequest.Encode (m.OwnerId, m.ClientTime);
+                    Assert.AreEqual (expected["lastRttMs"] != null ? expected.Value<int> ("lastRttMs") : -1, m.LastRttMs);
+                    encoded = PingRequest.Encode (m.OwnerId, m.ClientTime, m.LastRttMs);
                     break;
                 case PongResponse m:
                     Assert.AreEqual (expected.Value<uint> ("clientTime"), m.ClientTime);
