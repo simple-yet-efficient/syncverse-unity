@@ -40,8 +40,11 @@ namespace SyncVerse {
 
         public LogLevel LogLevel = LogLevel.Warning;
 
-        [Tooltip ("WebGL: send Unreliable view state over WebRTC / WebTransport datagrams when the server offers them, falling back to the WebSocket. Other platforms always use the WebSocket.")]
+        [Tooltip ("Send Unreliable view state over a datagram side channel when the server offers one, falling back to the WebSocket. WebGL: WebRTC, then WebTransport. Other platforms: only with Native WebRtc below.")]
         public bool UseDatagrams = true;
+
+        [Tooltip ("Android, iOS, desktop: use a WebRTC data channel for state (needs the com.unity.webrtc 3.0+ package, Unity 6). Without it, state stays on the WebSocket. No effect on WebGL.")]
+        public bool NativeWebRtc = false;
 
         /// <summary>True when the App ID looks like one issued by the dashboard.</summary>
         public static bool IsValidAppId (string appId) {

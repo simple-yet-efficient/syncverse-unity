@@ -70,6 +70,12 @@ namespace SyncVerse {
         /// <summary>Default for <see cref="UseDatagrams"/> of new rooms; <see cref="SyncVerseMaster.Connect(SyncVerseSettings)"/> sets it from <see cref="SyncVerseSettings.UseDatagrams"/>.</summary>
         public static bool UseDatagramsByDefault = true;
         /// <summary>
+        /// Android, iOS, desktop: open a native WebRTC data channel for state (needs <c>com.unity.webrtc</c> 3.0+ in the
+        /// project). Off by default; <see cref="SyncVerseMaster.Connect(SyncVerseSettings)"/> sets it from
+        /// <see cref="SyncVerseSettings.NativeWebRtc"/>. Read when a room is created. No effect in WebGL players.
+        /// </summary>
+        public static bool NativeWebRtcByDefault = false;
+        /// <summary>
         /// Send <c>Unreliable</c> view state over a datagram side channel (WebGL: WebRTC, then WebTransport) when the server
         /// offers one. Read when the join succeeds. Everything else, and every fallback, uses the WebSocket.
         /// </summary>

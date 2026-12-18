@@ -7,6 +7,7 @@
 # Compiles Runtime (+ SimpleWebTransport) for the WebGL and Standalone players and the editor, the Editor assembly
 # and Tests/Editor, then runs the EditMode tests (golden vectors, streams, cloud) with Tools~/TestRunner.
 # Tools~/CompileCheck does the same with the .NET SDK on a machine with a Unity install. Output: Tools~/out.
+# WEBRTC_PKG=<unpacked com.unity.webrtc> also compiles the native WebRTC connector (SYNCVERSE_WEBRTC) against it.
 # It cannot catch Unity-only problems (serialization, lifecycle order, IL2CPP stripping): those need the editor.
 set -euo pipefail
 U=/opt/unity/Editor/Data
@@ -40,6 +41,13 @@ runtime () { # cfg defines extra-refs...
 runtime player-webgl "$COMMON;UNITY_WEBGL"
 runtime player-standalone "$COMMON;UNITY_STANDALONE;UNITY_STANDALONE_LINUX;ENABLE_MONO"
 runtime editor "$COMMON;UNITY_WEBGL;UNITY_EDITOR;UNITY_EDITOR_LINUX;ENABLE_MONO" "${EDITOR[@]}"
+if [ -n "${WEBRTC_PKG:-}" ]; then # optional: com.unity.webrtc 3.0+ unpacked here; compiles the native WebRTC connector
+  echo "== player-standalone: Unity.WebRTC + SyncVerse (SYNCVERSE_WEBRTC)"
+  mkdir -p "$OUT/webrtc"
+  "${CSC[@]}" -t:library -unsafe -define:"$COMMON;UNITY_STANDALONE;UNITY_STANDALONE_LINUX" -out:"$OUT/webrtc/Unity.WebRTC.dll" "${BASE[@]}" "${ENGINE[@]}" \
+    $(cs "$WEBRTC_PKG/Runtime")
+  runtime webrtc "$COMMON;UNITY_STANDALONE;UNITY_STANDALONE_LINUX;ENABLE_MONO;SYNCVERSE_WEBRTC" -r:"$OUT/webrtc/Unity.WebRTC.dll"
+fi
 E="$OUT/editor"
 echo "== editor: SyncVerse.Editor"
 "${CSC[@]}" -t:library -define:"$COMMON;UNITY_EDITOR" -out:"$E/SyncVerse.Editor.dll" "${BASE[@]}" "${ENGINE[@]}" "${EDITOR[@]}" \

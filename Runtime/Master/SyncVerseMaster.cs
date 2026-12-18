@@ -78,6 +78,7 @@ namespace SyncVerse {
             if (settings == null) throw new ArgumentNullException (nameof (settings));
             SyncVerseLog.Level = settings.LogLevel;
             SyncVerseRoom.UseDatagramsByDefault = settings.UseDatagrams;
+            SyncVerseRoom.NativeWebRtcByDefault = settings.NativeWebRtc;
             if (settings.Mode == SyncVerseConnectMode.Cloud) {
                 ConnectCloud (settings.AppId, null, settings.CloudUrl, settings.Region);
             } else {
