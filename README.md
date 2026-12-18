@@ -55,6 +55,17 @@ public class QuickStart : MonoBehaviour {
 
 `Instantiate` loads the prefab from a `Resources` folder; give it a `SyncVerseView` and a `SyncTransform`.
 
+## Fast path for state (datagrams)
+
+Reliable traffic (joins, props, RPCs, instantiate) always uses the WebSocket. `Unreliable` view state can use an unordered, no-retransmit side channel when the server advertises one (CONTRACT §2.13):
+
+| Player | Side channel | How to turn it on |
+|---|---|---|
+| WebGL | WebRTC data channel, then WebTransport | On by default (`SyncVerseSettings.UseDatagrams`) |
+| Android, iOS, Windows, macOS, Linux, editor | WebRTC data channel | Install `com.unity.webrtc` 3.0+ (Unity 6), then tick `SyncVerseSettings.NativeWebRtc` (or set `SyncVerseRoom.NativeWebRtcByDefault = true`) |
+
+If the server, the platform or the network can't do it, state stays on the WebSocket. If the first bind fails, it is retried once after 2 s. `SyncVerseRoom.Transport`, `OnTransportChanged` and the `SyncVerseTransportReadout` component show which path is in use.
+
 ## Try the hosted test server
 
 1. Sign up at https://syncverse.online/login (free), create a project and copy its App ID from **Overview**.
