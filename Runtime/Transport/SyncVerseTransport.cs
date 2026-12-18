@@ -54,7 +54,7 @@ namespace SyncVerse {
     }
 
     internal interface IDatagramConnector {
-        /// <summary>Side channels this runtime can open (none outside WebGL players).</summary>
+        /// <summary>Side channels this runtime can open (WebGL: what the browser has; native: WebRTC with com.unity.webrtc and <see cref="SyncVerseSettings.NativeWebRtc"/>).</summary>
         DatagramTransport Supported { get; }
         /// <summary>Starts opening <paramref name="kind"/>; gives up after <paramref name="timeoutMs"/> (OnFail "timeout").</summary>
         IDatagramChannel Open (SyncVerseTransport kind, DatagramBind bind, int timeoutMs);
@@ -62,20 +62,52 @@ namespace SyncVerse {
         void Pump ();
     }
 
-    /// <summary>Picks the platform connector: the WebGL jslib in players, nothing elsewhere.</summary>
+    /// <summary>Picks the platform connector: the WebGL jslib in WebGL players; elsewhere native WebRTC when asked for and installed.</summary>
     internal static class DatagramConnectors {
-        public static IDatagramConnector Default {
+        /// <summary>True when this build has the native WebRTC connector (<c>com.unity.webrtc</c> 3.0+ installed, not WebGL).</summary>
+        public static bool HasNativeWebRtc {
             get {
-#if UNITY_WEBGL && !UNITY_EDITOR
-                return WebGLDatagramConnector.Instance;
+#if SYNCVERSE_WEBRTC && !UNITY_WEBGL
+                return true;
 #else
-                return NullDatagramConnector.Instance;
+                return false;
 #endif
             }
         }
+
+        /// <summary>
+        /// WebGL players: the browser (WebRTC, then WebTransport). Elsewhere: the native WebRTC data channel when
+        /// <paramref name="nativeWebRtc"/> is on and <c>com.unity.webrtc</c> is installed; otherwise none (WebSocket only).
+        /// </summary>
+        public static IDatagramConnector For (bool nativeWebRtc) {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return WebGLDatagramConnector.Instance;
+#elif SYNCVERSE_WEBRTC && !UNITY_WEBGL
+            return nativeWebRtc ? (IDatagramConnector) NativeWebRtcDatagramConnector.Instance : NullDatagramConnector.Instance;
+#else
+            if (nativeWebRtc && !warnedNoWebRtc) {
+                warnedNoWebRtc = true;
+                SyncVerseLog.Warning ("NativeWebRtc is on, but com.unity.webrtc 3.0+ is not installed (or this is WebGL in the editor): state stays on the WebSocket.");
+            }
+            return NullDatagramConnector.Instance;
+#endif
+        }
+
+#if !(SYNCVERSE_WEBRTC && !UNITY_WEBGL)
+        static bool warnedNoWebRtc;
+#endif
+
+        public static IDatagramConnector Default => For (SyncVerseRoom.NativeWebRtcByDefault);
+
+        /// <summary><c>ws(s)://host:port/...</c> → <c>http(s)://host:port/rtc</c> (the JS SDK's <c>rtcSignalUrl</c>).</summary>
+        public static string RtcSignalUrl (string roomUrl) {
+            if (roomUrl.StartsWith ("ws", StringComparison.OrdinalIgnoreCase)) roomUrl = "http" + roomUrl.Substring (2);
+            var u = new Uri (roomUrl);
+            return u.Scheme + "://" + u.Authority + "/rtc";
+        }
     }
 
-    /// <summary>Editor, standalone, mobile: no datagram side channel yet; rooms stay on the WebSocket.</summary>
+    /// <summary>No datagram side channel on this platform (or native WebRTC is off): rooms stay on the WebSocket.</summary>
     internal sealed class NullDatagramConnector : IDatagramConnector {
         public static readonly NullDatagramConnector Instance = new NullDatagramConnector ();
         public DatagramTransport Supported => DatagramTransport.None;

@@ -282,5 +282,17 @@ namespace SyncVerse.Tests {
             Assert.IsTrue (SyncVerseRoom.IsBindRefusal (new ErrorEvent (RoomErrorCode.NotJoined, "Not joined"), false));
             Assert.IsFalse (SyncVerseRoom.IsBindRefusal (new ErrorEvent (RoomErrorCode.NotJoined, "Not joined"), true), "a pending voice grant claims it");
         }
+
+        [Test]
+        public void RtcSignalUrlMatchesTheJsSdk () {
+            Assert.AreEqual ("http://h:9000/rtc", DatagramConnectors.RtcSignalUrl ("ws://h:9000/rooms/a"));
+            Assert.AreEqual ("https://relay.example/rtc", DatagramConnectors.RtcSignalUrl ("wss://relay.example/rooms/a?x=1"));
+        }
+
+        [Test]
+        public void WithoutNativeWebRtcTheEditorHasNoSideChannel () {
+            Assert.AreEqual (DatagramTransport.None, DatagramConnectors.For (false).Supported);
+            if (!DatagramConnectors.HasNativeWebRtc) Assert.AreSame (NullDatagramConnector.Instance, DatagramConnectors.Default);
+        }
     }
 }

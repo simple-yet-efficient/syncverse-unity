@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Native WebRTC side channel (Android, iOS, Windows, macOS, Linux, editor), opt-in: install `com.unity.webrtc` 3.0+ (Unity 6; it supports all of those platforms) and turn on `SyncVerseSettings.NativeWebRtc` (or `SyncVerseRoom.NativeWebRtcByDefault`). The room then opens the same unordered, no-retransmit data channel as the browser SDKs (offer to `POST <room origin>/rtc?bind=<token>`, full answer, no trickle) and falls back to the WebSocket on any failure. Without the package the SDK compiles as before (the `SYNCVERSE_WEBRTC` version define is unset) and state stays on the WebSocket. Native players have no WebTransport. `NativeWebRtcDatagramConnector.IceServers` sets ICE servers (default none). `Tools~/compile-check.sh` compiles it against the package when `WEBRTC_PKG` points at an unpacked copy.
+
 ## 0.4.0
 
 Additive; still wire protocol 2. Kick and SetMasterClient need a server with those features (syncverse-server main from 811787f, `SERVER_VERSION` 0.3.0); check `SyncVerseMaster.HasFeature`. The datagram side channel needs a server that advertises it and otherwise stays on the WebSocket.
