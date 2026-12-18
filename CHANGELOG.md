@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Additive; still wire protocol 2. Kick and SetMasterClient need a server with those features (syncverse-server main from 811787f, `SERVER_VERSION` 0.3.0); check `SyncVerseMaster.HasFeature`. The datagram side channel needs a server that advertises it and otherwise stays on the WebSocket.
+
+- `SyncVerseRoom.KickPlayer (Player, byte reason = 0)` (master client only, `KickPlayer` 0x0B). The kicked client gets `OnKickedByMaster (kicker, reason, rejoinBlockedSeconds)` from `KickedEvent` (0x2B) and the server closes it (4009, `Protocol.CloseKickedByMaster`); its rejoin to that room answers `JoinAsPlayerResponseStatus.Kicked` (5) until the block runs out.
+- `SyncVerseRoom.SetMasterClient (Player)` (master client only, `SetMasterClient` 0x0C): hands the master role over; `OnMasterClientChanged` fires everywhere.
+- `SyncVerseMaster.Features` / `HasFeature ("kickPlayer")`: the server's additive features from the Welcome (`idleEvict`, `kickPlayer`, `setMasterClient`).
+- `Protocol.CloseIdle` (4008): the server now closes a room socket that pinged before and then sent nothing for 10 s (frozen tab, closed lid). Keep `PingInterval` above 0 (default 2 s). A hidden WebGL tab whose loop stops is evicted too; reconnect when the page is visible again.
+- `CONTRACT.md` and the golden vectors synced with the server (also picks up the `MAX_BACKPRESSURE` lines).
 
 - Fast path for WebGL (pilot, still protocol 2): after joining, the room asks the server for a datagram side channel (`DatagramBindRequest` 0x0D → `DatagramBindResponse` 0x14, CONTRACT §2.13) and sends `Unreliable` view state over a **WebRTC data channel** (tried first) or **WebTransport** datagrams, whichever the server advertises in the new trailing `transports` byte and the browser supports (`serverCertificateHashes` when the server sends a `certHash`). Frames larger than `maxDatagramSize`, all reliable traffic and every failure stay on the WebSocket; a closed channel is rebound with backoff (1 s … 30 s, 8 tries). Servers without the side channel, the editor and non-WebGL players simply stay on the WebSocket.
 - `SyncVerseSettings.UseDatagrams` (default on; also in SyncVerse > Cloud Setup) and `SyncVerseRoom.UseDatagrams`. Read-outs: `SyncVerseRoom.Transport`, `TransportReason`, `OnTransportChanged`, `DatagramStats`, and the `SyncVerseTransportReadout` debug overlay component.

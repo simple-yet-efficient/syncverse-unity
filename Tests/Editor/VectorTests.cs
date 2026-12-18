@@ -147,6 +147,20 @@ namespace SyncVerse.Tests {
                     Assert.AreEqual ((DatagramTransport) expected.Value<int> ("transports"), m.Transports);
                     encoded = DatagramBindResponse.Encode (m.OwnerId, m.RequestId, m.Status, m.Url, m.Token, m.MaxDatagramSize, m.CertHash, m.Transports);
                     break;
+                case KickPlayerRequest m:
+                    Assert.AreEqual (expected.Value<int> ("targetPlayerId"), m.TargetPlayerId);
+                    Assert.AreEqual (expected.Value<int> ("reason"), m.Reason);
+                    encoded = KickPlayerRequest.Encode (m.OwnerId, m.TargetPlayerId, m.Reason);
+                    break;
+                case SetMasterClientRequest m:
+                    Assert.AreEqual (expected.Value<int> ("newMasterId"), m.NewMasterId);
+                    encoded = SetMasterClientRequest.Encode (m.OwnerId, m.NewMasterId);
+                    break;
+                case KickedEvent m:
+                    Assert.AreEqual (expected.Value<int> ("reason"), m.Reason);
+                    Assert.AreEqual (expected.Value<uint> ("rejoinBlockedSeconds"), m.RejoinBlockedSeconds);
+                    encoded = KickedEvent.Encode (m.KickerId, m.Reason, m.RejoinBlockedSeconds);
+                    break;
                 case JoinAsPlayerResponse m:
                     Assert.AreEqual ((JoinAsPlayerResponseStatus) expected.Value<int> ("status"), m.Status);
                     Assert.AreEqual (expected.Value<int> ("masterClientId"), m.MasterClientId);
