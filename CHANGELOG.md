@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Datagram side channel: a first bind that fails (no answer, timeout, every channel failing) is tried once more after 2 s with a fresh bind, WebRTC first again (`DatagramLink.FirstRetrySeconds`). Unavailable, a refused bind and no transport in common stay final. Before, one lost bind kept the room on the WebSocket for the whole session.
+
 ## 0.4.0
 
 Additive; still wire protocol 2. Kick and SetMasterClient need a server with those features (syncverse-server main from 811787f, `SERVER_VERSION` 0.3.0); check `SyncVerseMaster.HasFeature`. The datagram side channel needs a server that advertises it and otherwise stays on the WebSocket.
