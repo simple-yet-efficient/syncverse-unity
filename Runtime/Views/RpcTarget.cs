@@ -18,6 +18,20 @@ namespace SyncVerse {
         AllViaServer,
     }
 
+    /// <summary>How one RPC travels. Pick per call: <c>view.RPC (Delivery.Fast, "Aim", RpcTarget.Others, dir)</c>.</summary>
+    public enum Delivery : byte {
+        /// <summary>Always arrives, in order with every other reliable message (the WebSocket). For events that must happen.</summary>
+        Reliable = 0,
+        /// <summary>
+        /// Like UDP: unordered and unreliable, so a lost or late message never holds up later ones. Goes over the datagram
+        /// side channel (WebRTC <c>ordered=false, maxRetransmits=0</c> / WebTransport datagrams) when it is up, else the
+        /// WebSocket, where the server drops it for a lagging receiver instead of queueing it. Never buffered. For data a
+        /// newer message supersedes (inputs, aim, cosmetic hits, voice activity). Needs server 0.6.0+ (Welcome feature
+        /// "unreliableRpc"); against older servers it is sent <see cref="Reliable"/>.
+        /// </summary>
+        Fast = 1,
+    }
+
     /// <summary>Marks a method as callable through <see cref="SyncVerseView.RPC(string, RpcTarget, object[])"/>.</summary>
     [AttributeUsage (AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
     public sealed class SyncRPCAttribute : Attribute { }

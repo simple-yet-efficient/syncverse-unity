@@ -57,12 +57,23 @@ public class QuickStart : MonoBehaviour {
 
 ## Fast path for state (datagrams)
 
-Reliable traffic (joins, props, RPCs, instantiate) always uses the WebSocket. `Unreliable` view state can use an unordered, no-retransmit side channel when the server advertises one (CONTRACT §2.13):
+Reliable traffic (joins, props, reliable RPCs, instantiate) always uses the WebSocket. `Unreliable` view state and fast RPCs can use an unordered, no-retransmit side channel when the server advertises one (CONTRACT §2.13):
 
 | Player | Side channel | How to turn it on |
 |---|---|---|
 | WebGL | WebRTC data channel, then WebTransport | On by default (`SyncVerseSettings.UseDatagrams`) |
 | Android, iOS, Windows, macOS, Linux, editor | WebRTC data channel | Install `com.unity.webrtc` 3.0+ (Unity 6), then tick `SyncVerseSettings.NativeWebRtc` (or set `SyncVerseRoom.NativeWebRtcByDefault = true`) |
+
+### Reliable or fast, per RPC
+
+Every RPC picks its delivery. `Delivery.Reliable` (the default) always arrives, in order. `Delivery.Fast` works like UDP: unordered and unreliable, so a lost packet never holds up later ones. It rides the same side channel as state when it is up (WebGL included: the browser's WebRTC channel is opened with `ordered: false, maxRetransmits: 0`), and the server drops it for a lagging receiver instead of queueing it.
+
+```csharp
+view.RPC (Delivery.Fast, "Aim", RpcTarget.Others, direction);   // superseded by the next one: fast
+view.RPC (Delivery.Reliable, "Died", RpcTarget.All, killerId);  // must happen: reliable (same as RPC ("Died", RpcTarget.All, killerId))
+```
+
+Fast RPCs are never buffered (buffered targets are sent reliable) and may arrive late, twice, out of order or not at all. They need syncverse-server 0.6.0+ (Welcome feature `unreliableRpc`, read by `SyncVerseMaster.ConnectToRoom` into `SyncVerseRoom.FastRpcSupported`); against older servers they are sent reliable.
 
 If the server, the platform or the network can't do it, state stays on the WebSocket. If the first bind fails, it is retried once after 2 s. `SyncVerseRoom.Transport`, `OnTransportChanged` and the `SyncVerseTransportReadout` component show which path is in use.
 

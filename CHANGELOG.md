@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+Additive; still wire protocol 2. Fast RPCs need syncverse-server 0.6.0+ (feature `unreliableRpc`); older servers get reliable RPCs as before.
+
+- Per-RPC delivery: `view.RPC (Delivery.Fast, method, RpcTarget | Player, args)` sends `UnreliableRPC` (0x38), unordered and unreliable like UDP, over the datagram side channel when it is up (WebRTC `ordered: false, maxRetransmits: 0` / WebTransport datagrams, WebGL and native) and otherwise over the WebSocket, where the server drops it for a lagging receiver instead of queueing it. `Delivery.Reliable` (default) is the old behaviour. Buffered targets ignore `Fast`.
+- `SyncVerseRoom.FastRpcSupported`, set by `SyncVerseMaster.ConnectToRoom` from the Welcome feature `unreliableRpc`. `RpcMessage.IsFast`; `RpcMessage.IsBuffered` is now true only for the buffered types.
+- The side channel accepts inbound `UnreliableRPC` frames (still rejects everything else). A fast RPC for a view that is not there yet is dropped without a warning.
+- `CONTRACT.md` and golden vectors synced with syncverse-server 0.6.0 (vector `UnreliableRPC`).
+
 ## 0.5.0
 
 Additive; still wire protocol 2. `pingRtt` needs syncverse-server 0.4.0+ (feature-detected); the datagram side channel needs a server that advertises it, and native WebRTC additionally needs `com.unity.webrtc` 3.0+ (Unity 6) plus `SyncVerseSettings.NativeWebRtc`. Everything else stays on the WebSocket as before.

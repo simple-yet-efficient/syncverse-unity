@@ -496,7 +496,9 @@ namespace SyncVerse {
         /// <summary>Tagged argument list (see <see cref="RpcArgs"/>). View into the frame.</summary>
         public readonly ArraySegment<byte> Args;
 
-        public bool IsBuffered => Type != RoomMessageType.ReliableRPC;
+        public bool IsBuffered => Type == RoomMessageType.BufferedRPC || Type == RoomMessageType.LastBufferedRPC;
+        /// <summary>Sent with <see cref="Delivery.Fast"/>: may arrive late, out of order, twice, or not at all.</summary>
+        public bool IsFast => Type == RoomMessageType.UnreliableRPC;
 
         public RpcMessage (RoomMessageType type, ushort ownerId, uint viewId, RpcWireTarget targets, ushort targetPlayerId, string method, ArraySegment<byte> args)
             : base (type, ownerId, viewId, default) {
