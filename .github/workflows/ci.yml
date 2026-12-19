@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Runs on runner-03, the self-hosted SyncVerse CI runner (Windows, label syncverse-ci, Unity
+# 6000.3.30f1 installed; setup: syncverse-cloud deploy/ci/README.md). bash is Git Bash there.
+defaults:
+  run:
+    shell: bash
+
+env:
+  UNITY_EDITOR: C:/Program Files/Unity/Hub/Editor/6000.3.30f1/Editor
+
+jobs:
+  # Licence-free: compiles Runtime/Editor/Tests with Unity's own Roslyn and managed assemblies and
+  # runs the EditMode tests with Tools~/TestRunner. No Unity project, no editor start.
+  compile-check:
+    runs-on: [self-hosted, syncverse-ci]
+    steps:
+      - uses: actions/checkout@v4
+      - run: UNITY_DATA="$UNITY_EDITOR/Data" bash "Tools~/compile-check.sh"
+
+  # The real editor: EditMode tests in a throwaway host project. The licence is activated at the
+  # start of this build with the Unity CLI and returned at the end (secrets UNITY_EMAIL,
+  # UNITY_PASSWORD and, for a serial-based licence, UNITY_SERIAL). Without them the job says so and
+  # skips the editor steps; compile-check above still gates the PR.
+  editor:
+    needs: compile-check
+    runs-on: [self-hosted, syncverse-ci]
+    concurrency:
+      group: unity-editor-runner-03
+    env:
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+    steps:
+      - name: Unity licence secrets
+        if: ${{ env.UNITY_EMAIL == '' || env.UNITY_PASSWORD == '' }}
+        run: echo "::warning title=Unity editor tests skipped::UNITY_EMAIL / UNITY_PASSWORD (and UNITY_SERIAL for a serial licence) are not set on this repo, so the licence cannot be activated for this build."
+      - uses: actions/checkout@v4
+        if: ${{ env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
+      - name: Host project
+        if: ${{ env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
+        run: |
+          host="$RUNNER_TEMP/unity-host"
+          rm -rf "$host" && mkdir -p "$host/Packages"
+          printf '{"dependencies":{"com.syncverse.unity":"file:%s","com.unity.test-framework":"1.6.0"},"testables":["com.syncverse.unity"]}\n' \
+            "$(cygpath -m "$GITHUB_WORKSPACE")" > "$host/Packages/manifest.json"
+          echo "UNITY_HOST=$(cygpath -m "$host")" >> "$GITHUB_ENV"
+      - name: Activate the Unity licence
+        if: ${{ env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
+        run: |
+          if [ -n "$UNITY_SERIAL" ]; then
+            "$UNITY_EDITOR/Unity.exe" -batchmode -quit -nographics -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile - | grep -iE "licen[cs]e|serial|error" | tail -20
+          else
+            "$UNITY_EDITOR/Data/Resources/Licensing/Client/Unity.Licensing.Client.exe" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" | grep -E "Status|Product Name|No seat|rror"
+          fi
+      - name: EditMode tests (editor)
+        if: ${{ env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
+        run: |
+          "$UNITY_EDITOR/Unity.exe" -batchmode -nographics -projectPath "$UNITY_HOST" -runTests -testPlatform EditMode \
+            -testResults "$UNITY_HOST/editmode.xml" -logFile "$UNITY_HOST/editor.log" || { tail -100 "$UNITY_HOST/editor.log"; exit 1; }
+          grep -o 'result="[A-Za-z]*" total="[0-9]*" passed="[0-9]*" failed="[0-9]*"' "$UNITY_HOST/editmode.xml" | head -1
+      - name: Return the Unity licence
+        if: ${{ always() && env.UNITY_SERIAL != '' && env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
+        run: |
+          "$UNITY_EDITOR/Unity.exe" -batchmode -quit -nographics -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile - | grep -iE "licen[cs]e|return" | tail -5

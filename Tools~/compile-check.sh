@@ -10,7 +10,7 @@
 # WEBRTC_PKG=<unpacked com.unity.webrtc> also compiles the native WebRTC connector (SYNCVERSE_WEBRTC) against it.
 # It cannot catch Unity-only problems (serialization, lifecycle order, IL2CPP stripping): those need the editor.
 set -euo pipefail
-U=/opt/unity/Editor/Data
+U=${UNITY_DATA:-/opt/unity/Editor/Data}
 OUT="Tools~/out"
 rm -rf "$OUT"; mkdir -p "$OUT"
 CSC=("$U/NetCoreRuntime/dotnet" "$U/DotNetSdkRoslyn/csc.dll" -nologo -noconfig -nostdlib -langversion:9.0 -warnaserror- -nowarn:CS0649,CS0169,CS0414,CS1591,CS0618)
