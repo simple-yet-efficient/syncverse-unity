@@ -29,6 +29,7 @@ Runtime/                      asmdef "SyncVerse" (references SimpleWebTransport 
   SyncVerseRunner.cs          hidden singleton pumping every SimpleWebClient each frame; PumpAll() for editor tools
   SyncVerseSettings.cs        ScriptableObject at Resources/SyncVerseSettings: Mode, AppId, Region, CloudUrl, ServerUrl, LogLevel, UseDatagrams
 Editor/                       asmdef SyncVerse.Editor: CloudSetupWindow (SyncVerse > Cloud Setup)
+  SyncVerseBrand.cs           syncverse.online colours, Icon and Lockup textures (Editor/Brand/*.png), Header() band for editor windows
 Tests/Editor/                 EditMode tests: VectorTests (golden frames, rooms.json from the server), StreamTests, CloudTests, DatagramLinkTests
 ThirdParty/SimpleWebTransport vendored James-Frowen SimpleWebTransport 2.2.2 (MIT, own asmdef)
 Tools~/CompileCheck/          dotnet projects for headless build + tests

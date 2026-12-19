@@ -1,5 +1,7 @@
 # SyncVerse for Unity
 
+<p align="center"><img src="Documentation~/images/header.png" alt="SyncVerse: multiplayer rooms for Unity" width="100%"></p>
+
 Multiplayer rooms for Unity games. Create or join a room, spawn networked objects, sync their state and call RPCs, against **SyncVerse Cloud** (paste an App ID) or your own [SyncVerse server](https://github.com/simple-yet-efficient/syncverse-server).
 
 - Rooms and a live lobby, room and player properties, master client handover

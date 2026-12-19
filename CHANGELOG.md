@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Editor matches the syncverse.online brand: the Cloud Setup window has the lens-mark tab icon and a dark header with the SyncVerse lockup; `SyncVerseView`, `SyncVerseSettings`, the observables and `SyncVerseTransportReadout` show the SyncVerse icon in the Inspector and Project window. Shared colours and images live in `Editor/SyncVerseBrand.cs` and `Editor/Brand/`. README header in `Documentation~/images/`. No runtime change.
+
 ## 0.5.0
 
 Additive; still wire protocol 2. `pingRtt` needs syncverse-server 0.4.0+ (feature-detected); the datagram side channel needs a server that advertises it, and native WebRTC additionally needs `com.unity.webrtc` 3.0+ (Unity 6) plus `SyncVerseSettings.NativeWebRtc`. Everything else stays on the WebSocket as before.

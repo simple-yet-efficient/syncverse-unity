@@ -19,10 +19,13 @@ namespace SyncVerse.Editor {
 
         [MenuItem ("SyncVerse/Cloud Setup")]
         static void Open () {
-            GetWindow<CloudSetupWindow> ("SyncVerse Cloud").minSize = new Vector2 (380, 320);
+            var window = GetWindow<CloudSetupWindow> ();
+            window.titleContent = SyncVerseBrand.Title ("SyncVerse Cloud");
+            window.minSize = new Vector2 (380, 364);
         }
 
         void OnEnable () {
+            titleContent = SyncVerseBrand.Title ("SyncVerse Cloud");
             settings = FindSettings ();
         }
 
@@ -41,6 +44,7 @@ namespace SyncVerse.Editor {
         }
 
         void OnGUI () {
+            SyncVerseBrand.Header ("Cloud Setup");
             EditorGUILayout.Space ();
             settings = (SyncVerseSettings) EditorGUILayout.ObjectField ("Settings asset", settings, typeof (SyncVerseSettings), false);
             if (settings == null) {
