@@ -53,18 +53,25 @@ jobs:
       - name: Activate the Unity licence
         if: ${{ env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
         run: |
+          log="$RUNNER_TEMP/unity-activate.log"
           if [ -n "$UNITY_SERIAL" ]; then
-            "$UNITY_EDITOR/Unity.exe" -batchmode -quit -nographics -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile - | grep -iE "licen[cs]e|serial|error" | tail -20
+            "$UNITY_EDITOR/Unity.exe" -batchmode -quit -nographics -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile "$log" \
+              || { grep -iE "licen[cs]e|serial|error" "$log" | tail -20; exit 1; }
           else
-            "$UNITY_EDITOR/Data/Resources/Licensing/Client/Unity.Licensing.Client.exe" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" | grep -E "Status|Product Name|No seat|rror"
+            "$UNITY_EDITOR/Data/Resources/Licensing/Client/Unity.Licensing.Client.exe" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" > "$log" 2>&1 \
+              || { grep -E "Status|Product Name|No seat|rror" "$log"; exit 1; }
           fi
+          rm -f "$log"
       - name: EditMode tests (editor)
         if: ${{ env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
         run: |
           "$UNITY_EDITOR/Unity.exe" -batchmode -nographics -projectPath "$UNITY_HOST" -runTests -testPlatform EditMode \
             -testResults "$UNITY_HOST/editmode.xml" -logFile "$UNITY_HOST/editor.log" || { tail -100 "$UNITY_HOST/editor.log"; exit 1; }
-          grep -o 'result="[A-Za-z]*" total="[0-9]*" passed="[0-9]*" failed="[0-9]*"' "$UNITY_HOST/editmode.xml" | head -1
+          grep -o 'result="[A-Za-z]*" total="[0-9]*" passed="[0-9]*" failed="[0-9]*"' "$UNITY_HOST/editmode.xml" | head -1 || true
       - name: Return the Unity licence
         if: ${{ always() && env.UNITY_SERIAL != '' && env.UNITY_EMAIL != '' && env.UNITY_PASSWORD != '' }}
         run: |
-          "$UNITY_EDITOR/Unity.exe" -batchmode -quit -nographics -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile - | grep -iE "licen[cs]e|return" | tail -5
+          log="$RUNNER_TEMP/unity-return.log"
+          "$UNITY_EDITOR/Unity.exe" -batchmode -quit -nographics -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile "$log" \
+            || { grep -iE "licen[cs]e|return|error" "$log" | tail -5; exit 1; }
+          rm -f "$log"
