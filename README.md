@@ -1,5 +1,7 @@
 # SyncVerse for Unity
 
+<p align="center"><img src="Documentation~/images/header.png" alt="SyncVerse: multiplayer rooms for Unity" width="100%"></p>
+
 Multiplayer rooms for Unity games. Create or join a room, spawn networked objects, sync their state and call RPCs, against **SyncVerse Cloud** (paste an App ID) or your own [SyncVerse server](https://github.com/simple-yet-efficient/syncverse-server).
 
 - Rooms and a live lobby, room and player properties, master client handover
@@ -100,6 +102,10 @@ Without the editor, `Tools~/CompileCheck` builds the package and runs the codec 
 - [Troubleshooting and FAQ](https://syncverse.online/docs/troubleshooting): connection refusals, tickets, CORS and allowed origins, WebGL frames, microphone permissions, iOS and Android
 - [Report a bug](https://syncverse.online/docs/report-a-bug): where issues go and what to include
 - Add-ons: [VoiceVerse](https://voiceverse.online) (voice chat, `com.syncverse.voice`) and [ChatVerse](https://sendverse.online) (text chat, `com.syncverse.chat`)
+
+## Sponsored by Simple Yet Efficient
+
+SyncVerse for Unity is free and stays free. [Simple Yet Efficient (SyE)](https://simpleyetefficient.online) sponsors it. After the first import, a small welcome window (`SyncVerse > Welcome`) shows once with SyE's other products: paid Unity plugins such as Biometrics Authentication, and the free SyncVerse games. It makes no network calls and never opens in batch mode. To turn it off for a whole team, add `SYNCVERSE_NO_WELCOME` to Scripting Define Symbols.
 
 ## License
 
