@@ -174,14 +174,15 @@ namespace SyncVerse {
         /// <summary>
         /// Same as <see cref="RPC(string, RpcTarget, object[])"/> with a per-call <see cref="Delivery"/>.
         /// <see cref="Delivery.Fast"/> cannot be buffered: buffered targets are sent reliable.
+        /// Delivery comes first so an existing <c>RPC ("M", target, 0)</c> (literal 0 converts to any enum) keeps its meaning.
         /// </summary>
-        public void RPC (string method, RpcTarget target, Delivery delivery, params object[] args) {
+        public void RPC (Delivery delivery, string method, RpcTarget target, params object[] args) {
             if (Room == null) { SyncVerseLog.Error ($"View '{name}' is not in a room"); return; }
             Room.SendRpc (this, target, method, args, delivery);
         }
 
         /// <summary>Calls the RPC on one player only, with a per-call <see cref="Delivery"/>.</summary>
-        public void RPC (string method, Player target, Delivery delivery, params object[] args) {
+        public void RPC (Delivery delivery, string method, Player target, params object[] args) {
             if (Room == null) { SyncVerseLog.Error ($"View '{name}' is not in a room"); return; }
             Room.SendRpc (this, target, method, args, delivery);
         }

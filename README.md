@@ -69,8 +69,8 @@ Reliable traffic (joins, props, reliable RPCs, instantiate) always uses the WebS
 Every RPC picks its delivery. `Delivery.Reliable` (the default) always arrives, in order. `Delivery.Fast` works like UDP: unordered and unreliable, so a lost packet never holds up later ones. It rides the same side channel as state when it is up (WebGL included: the browser's WebRTC channel is opened with `ordered: false, maxRetransmits: 0`), and the server drops it for a lagging receiver instead of queueing it.
 
 ```csharp
-view.RPC ("Aim", RpcTarget.Others, Delivery.Fast, direction);   // superseded by the next one: fast
-view.RPC ("Died", RpcTarget.All, Delivery.Reliable, killerId);  // must happen: reliable (same as RPC ("Died", RpcTarget.All, killerId))
+view.RPC (Delivery.Fast, "Aim", RpcTarget.Others, direction);   // superseded by the next one: fast
+view.RPC (Delivery.Reliable, "Died", RpcTarget.All, killerId);  // must happen: reliable (same as RPC ("Died", RpcTarget.All, killerId))
 ```
 
 Fast RPCs are never buffered (buffered targets are sent reliable) and may arrive late, twice, out of order or not at all. They need syncverse-server 0.6.0+ (Welcome feature `unreliableRpc`, read by `SyncVerseMaster.ConnectToRoom` into `SyncVerseRoom.FastRpcSupported`); against older servers they are sent reliable.

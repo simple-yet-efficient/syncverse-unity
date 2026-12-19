@@ -96,15 +96,15 @@ namespace SyncVerse {
             Reason = "off";
         }
 
-        /// <summary>
-        /// Sends an <c>Unreliable</c> or <c>UnreliableRPC</c> frame over the side channel when it is up and the frame fits. False: send it over
-        /// the WebSocket (each frame takes exactly one path).
-        /// </summary>
         /// <summary>Low byte of the u16 type of the frames allowed on the side channel (high byte must be 0).</summary>
         internal static bool IsDatagramType (byte type) {
             return type == (byte) RoomMessageType.Unreliable || type == (byte) RoomMessageType.UnreliableRPC;
         }
 
+        /// <summary>
+        /// Sends an <c>Unreliable</c> or <c>UnreliableRPC</c> frame over the side channel when it is up and the frame fits. False: send it over
+        /// the WebSocket (each frame takes exactly one path).
+        /// </summary>
         public bool TrySend (ArraySegment<byte> frame) {
             if (channel == null || frame.Count > maxSize) return false;
             return channel.Send (frame);

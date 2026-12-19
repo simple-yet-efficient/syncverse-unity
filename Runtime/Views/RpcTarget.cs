@@ -18,7 +18,7 @@ namespace SyncVerse {
         AllViaServer,
     }
 
-    /// <summary>How one RPC travels. Pick per call: <c>view.RPC ("Aim", RpcTarget.Others, Delivery.Fast, dir)</c>.</summary>
+    /// <summary>How one RPC travels. Pick per call: <c>view.RPC (Delivery.Fast, "Aim", RpcTarget.Others, dir)</c>.</summary>
     public enum Delivery : byte {
         /// <summary>Always arrives, in order with every other reliable message (the WebSocket). For events that must happen.</summary>
         Reliable = 0,
