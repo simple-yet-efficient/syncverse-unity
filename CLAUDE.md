@@ -28,7 +28,8 @@ Runtime/                      asmdef "SyncVerse" (references SimpleWebTransport 
   Views/       SyncVerseView, RpcTarget + [SyncRPC], RpcDispatcher (MethodInfo.Invoke, IL2CPP safe), Observables/ (SyncTransform, SyncTransformAdvanced, SyncAnimator, SyncRigidbody)
   SyncVerseRunner.cs          hidden singleton pumping every SimpleWebClient each frame; PumpAll() for editor tools
   SyncVerseSettings.cs        ScriptableObject at Resources/SyncVerseSettings: Mode, AppId, Region, CloudUrl, ServerUrl, LogLevel, UseDatagrams
-Editor/                       asmdef SyncVerse.Editor: CloudSetupWindow (SyncVerse > Cloud Setup)
+Editor/                       asmdef SyncVerse.Editor: CloudSetupWindow (SyncVerse > Cloud Setup), SyEWelcomeWindow (SyncVerse > Welcome)
+  SyEWelcomeWindow.cs         sponsor/welcome window: opens once per machine (EditorPrefs key), not in batch mode, off with SYNCVERSE_NO_WELCOME
   SyncVerseBrand.cs           syncverse.online colours, Icon and Lockup textures (Editor/Brand/*.png), Header() band for editor windows
 Tests/Editor/                 EditMode tests: VectorTests (golden frames, rooms.json from the server), StreamTests, CloudTests, DatagramLinkTests
 ThirdParty/SimpleWebTransport vendored James-Frowen SimpleWebTransport 2.2.2 (MIT, own asmdef)

@@ -103,6 +103,10 @@ Without the editor, `Tools~/CompileCheck` builds the package and runs the codec 
 - [Report a bug](https://syncverse.online/docs/report-a-bug): where issues go and what to include
 - Add-ons: [VoiceVerse](https://voiceverse.online) (voice chat, `com.syncverse.voice`) and [ChatVerse](https://sendverse.online) (text chat, `com.syncverse.chat`)
 
+## Sponsored by Simple Yet Efficient
+
+SyncVerse for Unity is free and stays free. [Simple Yet Efficient (SyE)](https://simpleyetefficient.online) sponsors it. After the first import, a small welcome window (`SyncVerse > Welcome`) shows once with SyE's other products: paid Unity plugins such as Biometrics Authentication, and the free SyncVerse games. It makes no network calls and never opens in batch mode. To turn it off for a whole team, add `SYNCVERSE_NO_WELCOME` to Scripting Define Symbols.
+
 ## License
 
 MIT, see `LICENSE.md`. Includes [SimpleWebTransport](https://github.com/James-Frowen/SimpleWebTransport) 2.2.2 by James Frowen (MIT).

@@ -18,7 +18,7 @@ namespace SyncVerse.Editor {
         MessageType statusType = MessageType.None;
 
         [MenuItem ("SyncVerse/Cloud Setup")]
-        static void Open () {
+        internal static void Open () {
             var window = GetWindow<CloudSetupWindow> ();
             window.titleContent = SyncVerseBrand.Title ("SyncVerse Cloud");
             window.minSize = new Vector2 (380, 364);

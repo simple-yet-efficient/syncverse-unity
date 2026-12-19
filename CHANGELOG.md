@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Editor matches the syncverse.online brand: the Cloud Setup window has the lens-mark tab icon and a dark header with the SyncVerse lockup; `SyncVerseView`, `SyncVerseSettings`, the observables and `SyncVerseTransportReadout` show the SyncVerse icon in the Inspector and Project window. Shared colours and images live in `Editor/SyncVerseBrand.cs` and `Editor/Brand/`. README header in `Documentation~/images/`. No runtime change.
+- Welcome window (`SyncVerse > Welcome`, `Editor/SyEWelcomeWindow.cs`): says that Simple Yet Efficient (SyE) sponsors SyncVerse and keeps it free, and links to the other SyE products, paid and free. It opens once per machine after the package is first imported and never in batch mode. Reopen it from the menu; add `SYNCVERSE_NO_WELCOME` to Scripting Define Symbols to turn it off for a whole team. No network calls; links open in the browser.
 
 ## 0.5.0
 
