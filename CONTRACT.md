@@ -41,12 +41,12 @@ Two encodings:
 Right after the socket opens, the server sends:
 
 ```json
-{ "type": 48, "protocol": 2, "serverVersion": "0.4.0", "features": ["idleEvict", "kickPlayer", "setMasterClient", "pingRtt", "telemetry"] }
+{ "type": 48, "protocol": 2, "serverVersion": "0.4.0", "features": ["idleEvict", "kickPlayer", "setMasterClient", "pingRtt", "unreliableRpc", "telemetry"] }
 ```
 
 `type` 48 = `Welcome` (0x30). The client compares `protocol` with its own `Protocol.Version` and disconnects on mismatch (`OnConnectFailed`). The client only reports "connected" after this frame. Cloud servers add `"region": "eu"`.
 
-`features` (server 0.3.0+) lists additive rooms-channel features, so clients can feature-detect without a protocol bump. Absent = none of them. Current values: `idleEvict` (close 4008 on silence after pinging), `kickPlayer` (`KickPlayer` 0x0b / `KickedEvent` 0x2b / close 4009 / join status `Kicked`), `setMasterClient` (`SetMasterClient` 0x0c), `pingRtt` (server 0.4.0: `PingRequest` may carry a trailing `u16 lastRttMs`, §2.6), `telemetry` (server 0.4.0, only when the server has `TELEMETRY_DIR`: `POST /telemetry` net-stat beacons, §1.7). A client uses a feature only after it sees its string. Older servers answer an unknown request with `ErrorEvent(InvalidMessage, "Unknown message type N")` and keep the socket.
+`features` (server 0.3.0+) lists additive rooms-channel features, so clients can feature-detect without a protocol bump. Absent = none of them. Current values: `idleEvict` (close 4008 on silence after pinging), `kickPlayer` (`KickPlayer` 0x0b / `KickedEvent` 0x2b / close 4009 / join status `Kicked`), `setMasterClient` (`SetMasterClient` 0x0c), `pingRtt` (server 0.4.0: `PingRequest` may carry a trailing `u16 lastRttMs`, §2.6), `unreliableRpc` (server 0.6.0: `UnreliableRPC` 0x38, the fast RPC, §2.8), `telemetry` (server 0.4.0, only when the server has `TELEMETRY_DIR`: `POST /telemetry` net-stat beacons, §1.7). A client uses a feature only after it sees its string. Older servers answer an unknown request with `ErrorEvent(InvalidMessage, "Unknown message type N")` and keep the socket.
 
 **Refused connections.** Refusals happen **before** the WebSocket exists: the upgrade is answered with an HTTP error, so a refused client costs the server nothing.
 
@@ -231,7 +231,7 @@ This is the late-join state sync. A client must handle these before it has an id
 4   ...  body
 ```
 
-View messages (`0x31..0x37`):
+View messages (`0x31..0x38`):
 
 ```
 0   u16  type
@@ -279,6 +279,7 @@ View messages (`0x31..0x37`):
 | ReliableRPC | 0x35 | C→S→C | view header + RPC body (§2.8) |
 | BufferedRPC | 0x36 | C→S→C | view header + RPC body |
 | LastBufferedRPC | 0x37 | C→S→C | view header + RPC body |
+| UnreliableRPC | 0x38 | C→S→C | view header + RPC body (§2.8). Fast RPC: unreliable, unordered, never buffered. Additive, feature `unreliableRpc` |
 
 Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined, 5 Kicked (kicked from this room by its master and still blocked, §2.7). `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `VoiceGrantStatus` 0 Ok, 1 Unavailable. `DatagramBindStatus` 0 Ok, 1 Unavailable. `DatagramTransport` (bit flags) 1 WebTransport, 2 WebRtc. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
 
@@ -343,6 +344,13 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
 ```
 
 Any player may call an RPC on any known view (instantiated or scene); unknown view → `UnknownView`. Buffered types (`BufferedRPC`, `LastBufferedRPC`) accept only targets `Others` or `All` (`InvalidTarget`) and are buffered while the log has room; when it is full the RPC is still relayed and only the sender gets `BufferLimit` (server 0.3.1; 0.3.0 dropped it). `Player` target with an unknown id → `UnknownPlayer`. `MasterClient` with no master (empty room) is dropped silently.
+
+**UnreliableRPC (0x38, the fast RPC; server 0.6.0, feature `unreliableRpc`)** — same body, targets and checks as `ReliableRPC`, same errors, but delivered like `Unreliable` state so a lost or slow message never holds up later ones:
+* Each receiver with a bound datagram session (§2.13) gets it as **one datagram** when it fits `maxDatagramSize` (else on the WebSocket). A datagram the session cannot queue is dropped.
+* On the WebSocket it is sent only when the receiver's send queue holds at most `UNRELIABLE_QUEUE_BYTES`; otherwise it is **dropped** for that receiver (`syncverse_unreliable_rpc_dropped_total`). Never queued, never coalesced (every fast RPC is its own event, unlike latest-wins view state), never buffered for late joiners.
+* Clients may send it over their own datagram session; the server applies the socket checks (`ownerId`, unknown view / player, `MAX_FRAMES_PER_SEC`), errors arrive on the WebSocket, and a spoofed `ownerId` is dropped silently.
+* Over datagrams, fast RPCs from one sender can arrive out of order, duplicated, or not at all; with `RpcTarget.All` the sender gets its own copy back the same way. Use it for things a newer message supersedes (inputs, aim, hit markers, voice-activity flags), never for things that must happen exactly once (scores, deaths, purchases): those stay on `ReliableRPC`.
+* Clients send it only when the Welcome lists `unreliableRpc`; against older servers the Unity SDK sends a `ReliableRPC` instead (older servers would answer `ErrorEvent(InvalidMessage, "Unknown message type 56")`).
 
 Argument tags (`RpcArgType`), payloads use the primitive encodings above:
 
@@ -438,8 +446,8 @@ Opt-in, additive, protocol stays 2. A client that never sends `DatagramBindReque
    * **Limits.** A connection holds at most one token: a new bind replaces the previous token. Binds are rate limited per connection (burst 3, then 1 per second) and, only if the operator sets one, capped node-wide (no cap by default: one token per connection already bounds the total); a refused bind is answered `Unavailable`, never an error or a close. Clients back off before binding again.
 2. The client opens `new WebTransport(url, certHash ? { serverCertificateHashes: [{ algorithm: "sha-256", value: base64decode(certHash) }] } : {})`. Hash pinning needs a self-signed ECDSA certificate valid ≤ 14 days; production should use a CA certificate (`certHash` ""). An unknown, used or expired token is refused at the HTTP/3 `CONNECT` (403, before the session exists), and so is a second session with a token that already started one. The server also caps sessions still in their handshake (503 beyond) and closes a session that is not ready within 5 s.
    * The token rides in the URL query, so an HTTP/3 front or proxy in the path may log it. It is single use and lives ~10 s, so a logged token is worthless afterwards; do not put anything else secret in that URL.
-3. Once the session is up the server sends this player's **`Unreliable` (0x33) frames as datagrams**, byte-for-byte the same frames, one frame per datagram. Frames bigger than `maxDatagramSize` (default 1100, never fragmented) keep using the WebSocket. The limit holds in both directions: the server drops a received datagram bigger than `maxDatagramSize` silently. Each frame takes exactly one path. A datagram the session cannot queue is dropped, not moved to the WebSocket. Everything else (join, props, `Reliable`, RPCs, Instantiate/Destroy, errors, the late-join replay) stays on the WebSocket, and clients drop any non-`Unreliable` frame that arrives on the side channel instead of acting on it.
-4. The client may send its own `Unreliable` frames as datagrams. The server applies the same checks as on the socket (`ownerId`, view owner, `MAX_FRAMES_PER_SEC` shared with the socket); errors such as `NotOwner` arrive on the WebSocket. Any other type, a malformed datagram or a spoofed `ownerId` is **dropped silently** (never a close).
+3. Once the session is up the server sends this player's **`Unreliable` (0x33) and `UnreliableRPC` (0x38, server 0.6.0) frames as datagrams**, byte-for-byte the same frames, one frame per datagram. Frames bigger than `maxDatagramSize` (default 1100, never fragmented) keep using the WebSocket. The limit holds in both directions: the server drops a received datagram bigger than `maxDatagramSize` silently. Each frame takes exactly one path. A datagram the session cannot queue is dropped, not moved to the WebSocket. Everything else (join, props, `Reliable`, the other RPCs, Instantiate/Destroy, errors, the late-join replay) stays on the WebSocket, and clients drop any frame other than `Unreliable` / `UnreliableRPC` that arrives on the side channel instead of acting on it.
+4. The client may send its own `Unreliable` and (with feature `unreliableRpc`) `UnreliableRPC` frames as datagrams. The server applies the same checks as on the socket (`ownerId`, view owner, `MAX_FRAMES_PER_SEC` shared with the socket); errors such as `NotOwner` arrive on the WebSocket. Any other type, a malformed datagram or a spoofed `ownerId` is **dropped silently** (never a close).
 5. Lifetime: closing the WebSocket closes the session. When the session ends (network change, idle, server restart) the server falls back to the WebSocket for that player; the client may bind again, with backoff (the bind limits in item 1 apply). A new bind replaces the previous session.
 6. **WebRTC** (`transports & 2`). Works in every current browser, including those without WebTransport.
    * The client creates `RTCPeerConnection({ iceServers: [] })` (or its own STUN/TURN), then `createDataChannel(<any label>, { ordered: false, maxRetransmits: 0 })`, sets the offer as local description and waits for ICE gathering to complete (cap the wait; host candidates take milliseconds). One data channel per peer connection; the server closes any further one.
@@ -472,7 +480,7 @@ Clients upgrade in the background after joining and keep the WebSocket for every
 6. Scene view ids are assigned in the editor per scene; two scenes loaded additively may collide. Keep one shared scene or partition ids.
 7. `SyncVerseMessageInfo.Sender` is null for RPCs from a player that already left (possible during replay races).
 8. Frames above `MAX_PAYLOAD` kill the socket with no application-level error. Keep instantiation data and RPC payloads small.
-9. A late joiner's replay (buffered log + last view states) is queued in one go on open. uWebSockets.js 20.72 (server since the datagram release) queues all of it even past `MAX_BACKPRESSURE`, so a huge replay costs server memory per joiner and delays its first live frames; servers on uWS 20.48 closed the late joiner instead. Keep buffered RPC payloads small.
+9. A room whose replay (buffered log + last view states) is larger than `MAX_BACKPRESSURE` disconnects every late joiner, because the replay is queued in one go on open. Keep buffered RPC payloads small or raise the limit.
 10. Idle eviction only sees the socket. A client whose game loop stops but whose socket stays open stops pinging and is closed after `ROOM_IDLE_EVICT_MS`: a frozen or discarded browser tab, a closed laptop lid, and also a **hidden tab** where pings stop (the JS SDK pauses pings while `document.hidden`; Unity WebGL stops its loop when the browser stops `requestAnimationFrame`). Games that must survive a tab switch should reconnect and rejoin when the page becomes visible again (4008 is the cue), or keep pinging from a timer that runs while hidden.
 11. The kick ban without a token identity is by address (§2.7): it can refuse innocent players on the same network and does not stop a player who changes network.
 12. With the datagram side channel (§2.13) `Unreliable` frames from one sender can arrive out of order, and the server's cached last state per view (replayed to late joiners) is the last frame **received**, which may be a reordered older one until the next frame arrives.

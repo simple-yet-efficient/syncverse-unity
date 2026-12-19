@@ -13,9 +13,9 @@ namespace SyncVerse {
 
     /// <summary>Side-channel counters, cumulative across rebinds.</summary>
     public struct DatagramStats {
-        /// <summary><c>Unreliable</c> frames received over the side channel and handled.</summary>
+        /// <summary><c>Unreliable</c> and <c>UnreliableRPC</c> frames received over the side channel and handled.</summary>
         public int Received;
-        /// <summary>Frames that arrived on the side channel but were not <c>Unreliable</c> (dropped; it carries state only).</summary>
+        /// <summary>Frames that arrived on the side channel but were neither <c>Unreliable</c> nor <c>UnreliableRPC</c> (dropped).</summary>
         public int Rejected;
         /// <summary>Sends lost to a full queue (congestion). Stale state is worthless, so it is not moved to the WebSocket.</summary>
         public int Dropped;

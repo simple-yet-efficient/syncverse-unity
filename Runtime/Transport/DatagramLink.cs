@@ -45,7 +45,7 @@ namespace SyncVerse {
 
         /// <summary>(transport, reason) whenever state moves to a side channel ("bound") or a bind/channel fails.</summary>
         public event Action<SyncVerseTransport, string> OnTransportChanged;
-        /// <summary>A validated <c>Unreliable</c> frame from the side channel. Only valid during the call.</summary>
+        /// <summary>A validated <c>Unreliable</c> / <c>UnreliableRPC</c> frame from the side channel. Only valid during the call.</summary>
         public event Action<ArraySegment<byte>> OnFrame;
 
         bool running;
@@ -97,9 +97,14 @@ namespace SyncVerse {
         }
 
         /// <summary>
-        /// Sends an <c>Unreliable</c> frame over the side channel when it is up and the frame fits. False: send it over
+        /// Sends an <c>Unreliable</c> or <c>UnreliableRPC</c> frame over the side channel when it is up and the frame fits. False: send it over
         /// the WebSocket (each frame takes exactly one path).
         /// </summary>
+        /// <summary>Low byte of the u16 type of the frames allowed on the side channel (high byte must be 0).</summary>
+        internal static bool IsDatagramType (byte type) {
+            return type == (byte) RoomMessageType.Unreliable || type == (byte) RoomMessageType.UnreliableRPC;
+        }
+
         public bool TrySend (ArraySegment<byte> frame) {
             if (channel == null || frame.Count > maxSize) return false;
             return channel.Send (frame);
@@ -230,8 +235,8 @@ namespace SyncVerse {
             boundAt = clock ();
             ch.OnFrame = (frame) => {
                 if (channel != ch) return;
-                // The side channel carries Unreliable state only; anything else (a forged or confused peer) is dropped.
-                if (frame.Count < 8 || frame.Array[frame.Offset] != (byte) RoomMessageType.Unreliable || frame.Array[frame.Offset + 1] != 0) {
+                // The side channel carries Unreliable state and fast RPCs only; anything else (a forged or confused peer) is dropped.
+                if (frame.Count < 8 || !IsDatagramType (frame.Array[frame.Offset]) || frame.Array[frame.Offset + 1] != 0) {
                     counts.Rejected++;
                     return;
                 }

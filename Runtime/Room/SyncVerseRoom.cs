@@ -576,7 +576,13 @@ namespace SyncVerse {
 
         // ---- RPC -------------------------------------------------------------------
 
-        internal void SendRpc (SyncVerseView view, RpcTarget target, string method, object[] args) {
+        /// <summary>
+        /// The server relays <see cref="Delivery.Fast"/> RPCs (UnreliableRPC 0x38, Welcome feature "unreliableRpc", server
+        /// 0.6.0+). Set from the Welcome by <see cref="SyncVerseMaster.ConnectToRoom"/>; false sends Fast RPCs reliable.
+        /// </summary>
+        public bool FastRpcSupported;
+
+        internal void SendRpc (SyncVerseView view, RpcTarget target, string method, object[] args, Delivery delivery = Delivery.Reliable) {
             if (!RequireJoined ("RPC") || view == null) return;
             bool local = false;
             RoomMessageType type = RoomMessageType.ReliableRPC;
@@ -594,17 +600,30 @@ namespace SyncVerse {
                 case RpcTarget.AllBufferedLast: local = true; type = RoomMessageType.LastBufferedRPC; break;
                 case RpcTarget.OthersBufferedLast: type = RoomMessageType.LastBufferedRPC; break;
             }
-            if (type != RoomMessageType.Unknown) Send (RpcMessage.Encode (type, LocalPlayer.Id, view.ViewId, wire, 0, method, args));
+            if (type == RoomMessageType.ReliableRPC) SendRpcFrame (RpcMessage.Encode (FastType (delivery), LocalPlayer.Id, view.ViewId, wire, 0, method, args));
+            else if (type != RoomMessageType.Unknown) Send (RpcMessage.Encode (type, LocalPlayer.Id, view.ViewId, wire, 0, method, args));
             if (local) RpcDispatcher.Invoke (view, method, args, new SyncVerseMessageInfo (LocalPlayer, view, Time.time));
         }
 
-        internal void SendRpc (SyncVerseView view, Player target, string method, object[] args) {
+        internal void SendRpc (SyncVerseView view, Player target, string method, object[] args, Delivery delivery = Delivery.Reliable) {
             if (!RequireJoined ("RPC") || view == null || target == null) return;
             if (target == LocalPlayer) {
                 RpcDispatcher.Invoke (view, method, args, new SyncVerseMessageInfo (LocalPlayer, view, Time.time));
                 return;
             }
-            Send (RpcMessage.Encode (RoomMessageType.ReliableRPC, LocalPlayer.Id, view.ViewId, RpcWireTarget.Player, target.Id, method, args));
+            SendRpcFrame (RpcMessage.Encode (FastType (delivery), LocalPlayer.Id, view.ViewId, RpcWireTarget.Player, target.Id, method, args));
+        }
+
+        /// <summary>UnreliableRPC for <see cref="Delivery.Fast"/> when the server relays it, else ReliableRPC.</summary>
+        RoomMessageType FastType (Delivery delivery) {
+            return delivery == Delivery.Fast && FastRpcSupported ? RoomMessageType.UnreliableRPC : RoomMessageType.ReliableRPC;
+        }
+
+        /// <summary>A fast RPC takes the side channel when it is up and the frame fits (one path per frame), else the WebSocket.</summary>
+        void SendRpcFrame (ArraySegment<byte> frame) {
+            bool fast = frame.Array[frame.Offset] == (byte) RoomMessageType.UnreliableRPC;
+            if (fast && datagrams != null && datagrams.TrySend (frame)) return;
+            Send (frame);
         }
 
         // ---- receiving -------------------------------------------------------------
@@ -836,6 +855,8 @@ namespace SyncVerse {
 
         void HandleRpc (RpcMessage e) {
             if (!views.TryGetValue (e.ViewId, out var view) || view == null) {
+                // A fast RPC can overtake its view's Instantiate (different channels); dropping it is the contract.
+                if (e.IsFast) return;
                 SyncVerseLog.Warning ($"Room: RPC '{e.Method}' for unknown view {e.ViewId}");
                 return;
             }

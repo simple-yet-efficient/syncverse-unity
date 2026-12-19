@@ -457,6 +457,23 @@
       }
     },
     {
+      "name": "UnreliableRPC",
+      "hex": "380002000300020000030053617902042a0000000802006869",
+      "decoded": {
+        "type": 56,
+        "ownerId": 2,
+        "viewId": 131075,
+        "targets": 0,
+        "targetPlayerId": 0,
+        "method": "Say",
+        "args": "02042a0000000802006869",
+        "argValues": [
+          42,
+          "hi"
+        ]
+      }
+    },
+    {
       "name": "LastBufferedRPC",
       "hex": "3700020003000200000500436f6c6f7200",
       "decoded": {

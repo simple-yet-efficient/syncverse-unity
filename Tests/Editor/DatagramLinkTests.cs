@@ -248,6 +248,22 @@ namespace SyncVerse.Tests {
         }
 
         [Test]
+        public void AcceptsFastRpcFramesInboundAndSendsThem () {
+            link.Start ();
+            link.HandleBindResponse (Ok (binds[0], DatagramTransport.WebRtc));
+            var ch = connector.Last;
+            ch.OnOpen ();
+            var fast = new byte[12];
+            fast[0] = (byte) RoomMessageType.UnreliableRPC;
+            ch.OnFrame (new ArraySegment<byte> (fast));
+            Assert.AreEqual (1, received.Count);
+            Assert.AreEqual (0, link.Stats.Rejected);
+            Assert.IsTrue (link.TrySend (new ArraySegment<byte> (fast)));
+            Assert.IsTrue (DatagramLink.IsDatagramType ((byte) RoomMessageType.UnreliableRPC));
+            Assert.IsFalse (DatagramLink.IsDatagramType ((byte) RoomMessageType.ReliableRPC));
+        }
+
+        [Test]
         public void DropsNonUnreliableInboundFrames () {
             link.Start ();
             link.HandleBindResponse (Ok (binds[0], DatagramTransport.WebRtc));

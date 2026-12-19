@@ -51,6 +51,11 @@ namespace SyncVerse {
         ReliableRPC = 0x35,
         BufferedRPC = 0x36,
         LastBufferedRPC = 0x37,
+        /// <summary>
+        /// Fast RPC (server 0.6.0+, Welcome feature "unreliableRpc"): RPC body, delivered like Unreliable state (datagram side
+        /// channel when bound, dropped for a lagging receiver, never buffered). Sent by <see cref="Delivery.Fast"/>.
+        /// </summary>
+        UnreliableRPC = 0x38,
     }
 
     public enum JoinAsPlayerResponseStatus : ushort {
@@ -144,11 +149,11 @@ namespace SyncVerse {
         }
 
         public static bool IsViewMessage (RoomMessageType type) {
-            return type >= RoomMessageType.Instantiate && type <= RoomMessageType.LastBufferedRPC;
+            return type >= RoomMessageType.Instantiate && type <= RoomMessageType.UnreliableRPC;
         }
 
         public static bool IsRpcMessage (RoomMessageType type) {
-            return type >= RoomMessageType.ReliableRPC && type <= RoomMessageType.LastBufferedRPC;
+            return type >= RoomMessageType.ReliableRPC && type <= RoomMessageType.UnreliableRPC;
         }
     }
 }

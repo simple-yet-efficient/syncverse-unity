@@ -171,6 +171,21 @@ namespace SyncVerse {
             Room.SendRpc (this, target, method, args);
         }
 
+        /// <summary>
+        /// Same as <see cref="RPC(string, RpcTarget, object[])"/> with a per-call <see cref="Delivery"/>.
+        /// <see cref="Delivery.Fast"/> cannot be buffered: buffered targets are sent reliable.
+        /// </summary>
+        public void RPC (string method, RpcTarget target, Delivery delivery, params object[] args) {
+            if (Room == null) { SyncVerseLog.Error ($"View '{name}' is not in a room"); return; }
+            Room.SendRpc (this, target, method, args, delivery);
+        }
+
+        /// <summary>Calls the RPC on one player only, with a per-call <see cref="Delivery"/>.</summary>
+        public void RPC (string method, Player target, Delivery delivery, params object[] args) {
+            if (Room == null) { SyncVerseLog.Error ($"View '{name}' is not in a room"); return; }
+            Room.SendRpc (this, target, method, args, delivery);
+        }
+
         // ---- ownership -------------------------------------------------------------
 
         /// <summary>Gives the view to another player. Allowed for the owner, the master client, or anyone when OwnershipTransfer is Takeover (to themselves).</summary>

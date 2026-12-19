@@ -347,7 +347,7 @@ namespace SyncVerse {
             if (string.IsNullOrEmpty (room.Ticket) && Url != null && Url.Contains ("appId=")) {
                 SyncVerseLog.Warning ("Master: room has no ticket; cloud nodes will refuse it. Fetch it again with GetRoomById for a fresh ticket.");
             }
-            return new SyncVerseRoom (room) { SendRttInPings = HasFeature ("pingRtt") };
+            return new SyncVerseRoom (room) { SendRttInPings = HasFeature ("pingRtt"), FastRpcSupported = HasFeature ("unreliableRpc") };
         }
 
         // ---- lobby cache ---------------------------------------------------------
