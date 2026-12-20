@@ -156,9 +156,14 @@ namespace SyncVerse {
 
         /// <summary>Last in-room error the server reported to us (e.g. Kicked), or null.</summary>
         public RoomErrorCode? LastError { get; private set; }
+        /// <summary>Read-only hook for the editor Diagnostics panel: the master client kicked us (KickedEvent).</summary>
+        internal bool KickedByMaster { get; private set; }
         public string LastErrorMessage { get; private set; }
         /// <summary>Why the connection was refused before it opened (see <see cref="OnConnectRejected"/>), or null.</summary>
         public ConnectError LastConnectError { get; private set; }
+
+        /// <summary>Frame and byte counters for the editor diagnostics panel (read-only, internal).</summary>
+        internal RoomTraffic Traffic { get; } = new RoomTraffic ();
 
         // ---- internals -------------------------------------------------------------
 
@@ -294,6 +299,7 @@ namespace SyncVerse {
                 return;
             }
             client.Send (frame);
+            Traffic.CountOut (frame.Count);
         }
 
         void Tick () {
@@ -540,7 +546,10 @@ namespace SyncVerse {
             if (State != RoomState.Joined) return;
             var frame = ViewMessage.Encode (reliable ? RoomMessageType.Reliable : RoomMessageType.Unreliable, LocalPlayer.Id, view.ViewId, payload);
             // Each frame takes exactly one path: the side channel when it is up and the frame fits, else the WebSocket.
-            if (!reliable && datagrams != null && datagrams.TrySend (frame)) return;
+            if (!reliable && datagrams != null && datagrams.TrySend (frame)) {
+                Traffic.CountOut (frame.Count);
+                return;
+            }
             Send (frame);
         }
 
@@ -610,6 +619,7 @@ namespace SyncVerse {
         // ---- receiving -------------------------------------------------------------
 
         void HandleData (ArraySegment<byte> data) {
+            Traffic.CountIn (data.Count);
             RoomMessage msg;
             try {
                 msg = RoomMessage.Decode (data);
@@ -652,10 +662,17 @@ namespace SyncVerse {
                     return;
                 case KickedEvent e:
                     SyncVerseLog.Warning ($"Room: kicked by the master client (reason {e.Reason}, rejoin blocked {e.RejoinBlockedSeconds} s)");
+                    KickedByMaster = true;
                     OnKickedByMaster?.Invoke (GetPlayer (e.KickerId), e.Reason, e.RejoinBlockedSeconds);
                     return;
-                case InstantiateMessage e: HandleInstantiate (e); return;
-                case RpcMessage e: HandleRpc (e); return;
+                case InstantiateMessage e:
+                    if (State != RoomState.Joined) Traffic.CountReplayed ();
+                    HandleInstantiate (e);
+                    return;
+                case RpcMessage e:
+                    if (State != RoomState.Joined) Traffic.CountReplayed ();
+                    HandleRpc (e);
+                    return;
                 case ViewMessage e: HandleViewMessage (e); return;
                 default:
                     SyncVerseLog.Verbose ($"Room: unhandled message {msg.Type}");

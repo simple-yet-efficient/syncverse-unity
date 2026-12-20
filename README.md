@@ -28,7 +28,7 @@ Drop the `#v0.2.0` to follow `main`. Newtonsoft JSON (`com.unity.nuget.newtonsof
 
 ## Connect
 
-**SyncVerse Cloud**: open **SyncVerse > Cloud Setup**, paste your App ID, press **Test connection** (to try the hosted test server, see [below](#try-the-hosted-test-server)). This creates `Assets/Resources/SyncVerseSettings.asset`, which `Connect ()` reads.
+**SyncVerse Cloud**: open **Window > SyncVerse > Setup Wizard** (it also opens by itself after the first import), pick SyncVerse Cloud, paste your App ID, press **Test connection** (to try the hosted test server, see [below](#try-the-hosted-test-server)). This creates `Assets/Resources/SyncVerseSettings.asset`, which `Connect ()` reads.
 
 **Your own server**: `master.Connect ("ws://localhost:9000")`.
 
@@ -69,10 +69,20 @@ If the server, the platform or the network can't do it, state stays on the WebSo
 ## Try the hosted test server
 
 1. Sign up at https://syncverse.online/login (free), create a project and copy its App ID from **Overview**.
-2. **SyncVerse > Cloud Setup**: Mode `Cloud`, paste the App ID, Cloud URL `wss://realtime.syncverse.online` (the default on `main`; `v0.2.0` still has a dead placeholder, so set it there), **Test connection**.
+2. **Window > SyncVerse > Setup Wizard**: pick SyncVerse Cloud, paste the App ID, Cloud URL `wss://realtime.syncverse.online` (the default on `main`; `v0.2.0` still has a dead placeholder, so set it there), **Test connection**.
 3. Press Play with the `QuickStart` above. Room URLs (`wss://realtime.syncverse.online/rooms/<id>`) come from `CreateRoom` / `JoinRoom`; never hard-code them.
 
 Full guide, free plan limits and errors: https://syncverse.online/docs. Builds shipped with the old default `wss://syncverse.aqaddoura.com` keep working: that host still serves `/master` and `/rooms/` with no redirect.
+
+## Editor panels
+
+- **Window > SyncVerse > Setup Wizard**: hosting (self-hosted or Cloud), server URL or App ID, connection test, the
+  Quickstart sample scene. Each step shows whether it is done and what to do next.
+- **Window > SyncVerse > Diagnostics**: live in Play Mode. Connection, room, player id, master client, ping, messages
+  per second, bandwidth and the buffered log. When something is wrong it says what to do.
+
+SyncVerse Voice and SyncVerse Chat add their own pages (Voice Setup / Voice Diagnostics, Chat Setup / Chat Diagnostics)
+with the same look.
 
 ## Samples
 

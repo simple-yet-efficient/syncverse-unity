@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.1
+
+Editor only; runtime API and wire protocol unchanged (still protocol 2).
+
+- **Setup Wizard** (Window > SyncVerse > Setup Wizard; opens by itself once per project on first import): choose
+  self-hosted or SyncVerse Cloud, enter the server URL or App ID, test the connection, add the sample scene. Each step
+  shows DONE / NEXT / an error with its fix. Replaces the old Cloud Setup window; its menu (SyncVerse > Cloud Setup) is deprecated and now opens the wizard.
+- **Diagnostics** (Window > SyncVerse > Diagnostics): live in Play Mode. Connection state, room, player id, master
+  client, ping, messages in/out per second, bandwidth, buffered log, network objects and transport, with 15 s bar
+  charts. Empty and error states say what to do (start the server, open the wizard, press Play), never a stack trace.
+- **Quickstart** sample: one component that connects, finds or creates the room "quickstart", sends a buffered Hello
+  RPC and updates a "beat" player property; its on-screen overlay shows each step.
+- One look for every SyncVerse window: header with the SyncVerse mark and package version, light and dark skin colours,
+  tooltips on every row. The kit (`PanelStyle`, `PanelKit`, `SampleScenes`, `WizardProfile`) is internal; SyncVerse
+  Voice and SyncVerse Chat use it through `InternalsVisibleTo` and add their own wizard page and diagnostics window.
+- Read-only internal hooks for the panels: `SyncVerseRoom.Traffic` (frame and byte counters), `SyncVerseMaster`
+  connection timing.
+- EditMode tests for the wizard steps, the diagnostics view-model and the empty/error state selection.
+
 ## 0.5.0
 
 Additive; still wire protocol 2. `pingRtt` needs syncverse-server 0.4.0+ (feature-detected); the datagram side channel needs a server that advertises it, and native WebRTC additionally needs `com.unity.webrtc` 3.0+ (Unity 6) plus `SyncVerseSettings.NativeWebRtc`. Everything else stays on the WebSocket as before.
