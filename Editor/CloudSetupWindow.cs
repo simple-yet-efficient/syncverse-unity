@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace SyncVerse.Editor {
     /// <summary>
-    /// SyncVerse > Cloud Setup: create the settings asset, paste the App ID, pick cloud / self-hosted, test the connection
+    /// Legacy IMGUI setup window (superseded by <see cref="SetupWizardWindow"/>): create the settings asset, paste the App ID, pick cloud / self-hosted, test the connection
     /// from the editor (no play mode needed).
     /// </summary>
     public sealed class CloudSetupWindow : EditorWindow {
@@ -17,9 +17,11 @@ namespace SyncVerse.Editor {
         string status;
         MessageType statusType = MessageType.None;
 
+        // The old menu entry now opens the setup wizard (Window > SyncVerse > Setup Wizard); this window stays for scripts
+        // that open it by type.
         [MenuItem ("SyncVerse/Cloud Setup")]
         static void Open () {
-            GetWindow<CloudSetupWindow> ("SyncVerse Cloud").minSize = new Vector2 (380, 320);
+            SetupWizardWindow.Open ();
         }
 
         void OnEnable () {

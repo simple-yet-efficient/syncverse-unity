@@ -67,6 +67,22 @@ namespace SyncVerse {
         /// <summary>Incremented per connect attempt so a late /check answer cannot report on a newer connection.</summary>
         int attempt;
 
+        /// <summary>The master that most recently started connecting, for the editor diagnostics panel (internal, read-only).</summary>
+        internal static SyncVerseMaster Latest { get; private set; }
+        /// <summary>Each Play session starts with no Latest (also with domain reload off), so an edit-mode or earlier master never shows.</summary>
+        [UnityEngine.RuntimeInitializeOnLoadMethod (UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetLatest () => Latest = null;
+        /// <summary>Drops <paramref name="master"/> as Latest (the setup wizard's test connection, when the test ends).</summary>
+        internal static void ForgetLatest (SyncVerseMaster master) {
+            if (Latest == master) Latest = null;
+        }
+        /// <summary>A connect attempt is in flight (socket opening, Welcome pending, or waiting for the token provider).</summary>
+        internal bool IsConnecting => !IsConnected && (connecting || client != null);
+        /// <summary>This master reached the Welcome at least once.</summary>
+        internal bool WasConnected { get; private set; }
+        /// <summary><see cref="UnityEngine.Time.realtimeSinceStartup"/> when the current attempt started.</summary>
+        internal float AttemptStartedAt { get; private set; }
+
         // ---- connection ----------------------------------------------------------
 
         /// <summary>Connects using the <see cref="SyncVerseSettings"/> asset (Resources/SyncVerseSettings): cloud App ID or self-hosted URL.</summary>
@@ -147,6 +163,8 @@ namespace SyncVerse {
 
         void Open (string url) {
             attempt++;
+            Latest = this;
+            AttemptStartedAt = UnityEngine.Time.realtimeSinceStartup;
             Url = url;
             welcomed = false;
             rejected = false;
@@ -263,6 +281,7 @@ namespace SyncVerse {
                 return;
             }
             IsConnected = true;
+            WasConnected = true;
             SyncVerseLog.Info ($"Master: connected (server {welcome.ServerVersion}, protocol {welcome.Protocol})");
             OnConnected?.Invoke ();
         }

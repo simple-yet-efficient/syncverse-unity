@@ -3,6 +3,7 @@
     "rootNamespace": "SyncVerse.Tests",
     "references": [
         "SyncVerse",
+        "SyncVerse.Editor",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

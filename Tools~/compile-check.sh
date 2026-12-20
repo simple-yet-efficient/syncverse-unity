@@ -5,7 +5,7 @@
 #   docker run --rm -v "$PWD:/pkg" -w /pkg unityci/editor:ubuntu-6000.3.30f1-webgl-4 bash "Tools~/compile-check.sh"
 #
 # Compiles Runtime (+ SimpleWebTransport) for the WebGL and Standalone players and the editor, the Editor assembly
-# and Tests/Editor, then runs the EditMode tests (golden vectors, streams, cloud) with Tools~/TestRunner.
+# and Tests/Editor, then runs the EditMode tests (golden vectors, streams, cloud, editor panel models) with Tools~/TestRunner.
 # Tools~/CompileCheck does the same with the .NET SDK on a machine with a Unity install. Output: Tools~/out.
 # WEBRTC_PKG=<unpacked com.unity.webrtc> also compiles the native WebRTC connector (SYNCVERSE_WEBRTC) against it.
 # It cannot catch Unity-only problems (serialization, lifecycle order, IL2CPP stripping): those need the editor.
@@ -55,7 +55,7 @@ echo "== editor: SyncVerse.Editor"
 if [ ! -f "$NUNIT" ]; then echo "COMPILE OK (tests skipped: no nunit.framework.dll in this image; set NUNIT)"; exit 0; fi
 echo "== editor: SyncVerse.Tests.Editor"
 "${CSC[@]}" -t:library -define:"$COMMON;UNITY_EDITOR;UNITY_INCLUDE_TESTS" -out:"$E/SyncVerse.Tests.Editor.dll" "${BASE[@]}" "${ENGINE[@]}" "${EDITOR[@]}" \
-  -r:"$E/SyncVerse.dll" -r:"$NEWTON" -r:"$NUNIT" $(cs Tests/Editor)
+  -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Editor.dll" -r:"$NEWTON" -r:"$NUNIT" $(cs Tests/Editor)
 echo "COMPILE OK"
 
 echo "== EditMode tests (outside the editor)"
