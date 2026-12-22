@@ -156,12 +156,18 @@ namespace SyncVerse {
 
         public const int MaxQueuedWhileResuming = 256;
         const float ResumeRetrySeconds = 0.5f;
+        /// <summary>
+        /// How long after the <see cref="ResumeResponse"/> the SDK waits for its own Resumed event (which closes the snapshot)
+        /// before it closes the snapshot itself. The server sends that event right after the snapshot, so it only takes this
+        /// long if it never comes: without a bound the room would stay <see cref="IsResuming"/> (sends queued) until it drops.
+        /// </summary>
+        public const float ResumeFinishFallbackSeconds = 2f;
 
         readonly Dictionary<ushort, TokenState> tokens = new Dictionary<ushort, TokenState> ();
         string resumeCredential = string.Empty;
         int resumeWindowMs;
         bool leaving, kickedOut, resumeSnapshot;
-        float resumeDeadline, nextResumeAttemptAt;
+        float resumeDeadline, nextResumeAttemptAt, resumeSnapshotAt;
         ushort resumeMasterId;
         readonly HashSet<ushort> seenPlayers = new HashSet<ushort> ();
         readonly HashSet<uint> seenViews = new HashSet<uint> ();
@@ -345,6 +351,10 @@ namespace SyncVerse {
             if (client != null) {
                 // An attempt is in flight. One that never gets anywhere must not keep us here forever.
                 if (!resumeSnapshot && Time.realtimeSinceStartup >= resumeDeadline + 2f) GiveUpResume ("no answer");
+                else if (ResumeFinishOverdue (resumeSnapshot, resumeSnapshotAt, Time.realtimeSinceStartup)) {
+                    SyncVerseLog.Warning ($"Room: no Resumed event {ResumeFinishFallbackSeconds:0.#} s after the resume snapshot; finishing the resume");
+                    FinishResume ();
+                }
                 return;
             }
             if (Time.realtimeSinceStartup >= resumeDeadline) {
@@ -403,6 +413,7 @@ namespace SyncVerse {
             resumeWindowMs = res.ResumeWindowMs;
             resumeMasterId = res.MasterClientId;
             resumeSnapshot = true;
+            resumeSnapshotAt = Time.realtimeSinceStartup;
             // The server's window restarts if this socket drops too.
             resumeDeadline = Time.realtimeSinceStartup + resumeWindowMs / 1000f;
             seenPlayers.Clear ();
@@ -427,6 +438,13 @@ namespace SyncVerse {
             target.Merge (delta);
             changed?.Invoke (delta);
         }
+
+        /// <summary>
+        /// The snapshot started at <paramref name="snapshotAt"/> (the <see cref="ResumeResponse"/>) and our own Resumed event
+        /// still hasn't closed it at <paramref name="now"/> (s): close it anyway (<see cref="ResumeFinishFallbackSeconds"/>).
+        /// </summary>
+        internal static bool ResumeFinishOverdue (bool snapshot, float snapshotAt, float now) =>
+            snapshot && now - snapshotAt >= ResumeFinishFallbackSeconds;
 
         /// <summary>Our own Resumed event closes the snapshot: drop what the snapshot no longer has, then flush the queue.</summary>
         void FinishResume () {
