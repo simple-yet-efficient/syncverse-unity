@@ -157,21 +157,20 @@ namespace SyncVerse {
         public const int MaxQueuedWhileResuming = 256;
         const float ResumeRetrySeconds = 0.5f;
         /// <summary>
-        /// How long after the <see cref="ResumeResponse"/> the SDK waits for its own Resumed event (which closes the snapshot)
-        /// before it closes the snapshot itself. The server sends that event right after the snapshot, so it only takes this
-        /// long if it never comes: without a bound the room would stay <see cref="IsResuming"/> (sends queued) until it drops.
+        /// How long the resume snapshot may go without a single frame before the SDK closes it itself instead of waiting
+        /// for its own Resumed event. The server sends that event right after the snapshot, so it only takes this long if it
+        /// never comes: without a bound the room would stay <see cref="IsResuming"/> (sends queued) until it drops. A
+        /// snapshot that is still arriving keeps it open, and a fallback close prunes nothing (see ResumeSnapshot).
         /// </summary>
         public const float ResumeFinishFallbackSeconds = 2f;
 
         readonly Dictionary<ushort, TokenState> tokens = new Dictionary<ushort, TokenState> ();
         string resumeCredential = string.Empty;
         int resumeWindowMs;
-        bool leaving, kickedOut, resumeSnapshot;
-        float resumeDeadline, nextResumeAttemptAt, resumeSnapshotAt;
+        bool leaving, kickedOut;
+        float resumeDeadline, nextResumeAttemptAt;
         ushort resumeMasterId;
-        readonly HashSet<ushort> seenPlayers = new HashSet<ushort> ();
-        readonly HashSet<uint> seenViews = new HashSet<uint> ();
-        readonly HashSet<uint> viewsBeforeResume = new HashSet<uint> ();
+        readonly ResumeSnapshot snapshot = new ResumeSnapshot ();
         readonly List<byte[]> resumeQueue = new List<byte[]> ();
 
         // ---- voice grants ----------------------------------------------------------
@@ -295,13 +294,29 @@ namespace SyncVerse {
         }
 
         public void Disconnect () {
-            if (client == null) return;
+            switch (DisconnectStep (client != null, IsResuming)) {
+                case DisconnectAction.Nothing:
+                    return;
+                case DisconnectAction.EndResume:
+                    // Between resume attempts there is no socket, but the room is still resuming (sends queued).
+                    GiveUpResume ("disconnected by the app");
+                    return;
+            }
             var c = client;
             client = null;
             SyncVerseRunner.Unregister (c);
             c.Disconnect ();
             Cleanup ();
         }
+
+        internal enum DisconnectAction { Nothing, EndResume, CloseSocket }
+
+        /// <summary>
+        /// What <see cref="Disconnect"/> does: close the socket if there is one; with none (between resume attempts) end
+        /// the resume, so <see cref="IsResuming"/> clears and no retry follows.
+        /// </summary>
+        internal static DisconnectAction DisconnectStep (bool hasSocket, bool isResuming) =>
+            hasSocket ? DisconnectAction.CloseSocket : isResuming ? DisconnectAction.EndResume : DisconnectAction.Nothing;
 
         void HandleConnect () {
             State = RoomState.Connected;
@@ -337,7 +352,7 @@ namespace SyncVerse {
 
         void BeginResume () {
             IsResuming = true;
-            resumeSnapshot = false;
+            snapshot.Reset ();
             resumeDeadline = Time.realtimeSinceStartup + resumeWindowMs / 1000f;
             nextResumeAttemptAt = 0f;
             pingInFlight = false;
@@ -350,10 +365,11 @@ namespace SyncVerse {
         void TickResume () {
             if (client != null) {
                 // An attempt is in flight. One that never gets anywhere must not keep us here forever.
-                if (!resumeSnapshot && Time.realtimeSinceStartup >= resumeDeadline + 2f) GiveUpResume ("no answer");
-                else if (ResumeFinishOverdue (resumeSnapshot, resumeSnapshotAt, Time.realtimeSinceStartup)) {
-                    SyncVerseLog.Warning ($"Room: no Resumed event {ResumeFinishFallbackSeconds:0.#} s after the resume snapshot; finishing the resume");
-                    FinishResume ();
+                if (!snapshot.Open && Time.realtimeSinceStartup >= resumeDeadline + 2f) GiveUpResume ("no answer");
+                else if (snapshot.IdleOverdue (Time.realtimeSinceStartup)) {
+                    SyncVerseLog.Warning ($"Room: resume snapshot idle for {ResumeFinishFallbackSeconds:0.#} s and no Resumed event; finishing the resume without pruning");
+                    snapshot.CloseByFallback (Time.realtimeSinceStartup);
+                    FinishResume (false);
                 }
                 return;
             }
@@ -386,7 +402,7 @@ namespace SyncVerse {
                 return;
             }
             // The attempt failed before the snapshot finished (refused upgrade, network still down): retry in the window.
-            resumeSnapshot = false;
+            snapshot.Reset ();
             if (Time.realtimeSinceStartup >= resumeDeadline) GiveUpResume ("window ended");
         }
 
@@ -412,14 +428,9 @@ namespace SyncVerse {
             resumeCredential = res.Credential ?? string.Empty;
             resumeWindowMs = res.ResumeWindowMs;
             resumeMasterId = res.MasterClientId;
-            resumeSnapshot = true;
-            resumeSnapshotAt = Time.realtimeSinceStartup;
+            snapshot.Begin (Time.realtimeSinceStartup, views.Keys);
             // The server's window restarts if this socket drops too.
             resumeDeadline = Time.realtimeSinceStartup + resumeWindowMs / 1000f;
-            seenPlayers.Clear ();
-            seenViews.Clear ();
-            viewsBeforeResume.Clear ();
-            foreach (var id in views.Keys) viewsBeforeResume.Add (id);
             ReplaceProps (Props, res.Props, OnRoomPropsChanged);
             ReplaceProps (PublicProps, res.PublicProps, OnRoomPublicPropsChanged);
             if (IsOpen != res.IsOpen || IsVisible != res.IsVisible) {
@@ -440,23 +451,26 @@ namespace SyncVerse {
         }
 
         /// <summary>
-        /// The snapshot started at <paramref name="snapshotAt"/> (the <see cref="ResumeResponse"/>) and our own Resumed event
-        /// still hasn't closed it at <paramref name="now"/> (s): close it anyway (<see cref="ResumeFinishFallbackSeconds"/>).
+        /// Closes the snapshot and flushes the queue. <paramref name="complete"/> (our own Resumed event closed it): also drop
+        /// the players, views and tokens the snapshot no longer has. A fallback close prunes nothing, since parts of the
+        /// snapshot may still be on their way.
         /// </summary>
-        internal static bool ResumeFinishOverdue (bool snapshot, float snapshotAt, float now) =>
-            snapshot && now - snapshotAt >= ResumeFinishFallbackSeconds;
-
-        /// <summary>Our own Resumed event closes the snapshot: drop what the snapshot no longer has, then flush the queue.</summary>
-        void FinishResume () {
-            resumeSnapshot = false;
-            foreach (var player in new List<Player> (players.Values)) {
-                if (player == LocalPlayer || seenPlayers.Contains (player.Id)) continue;
-                RemovePlayer (player);
-            }
-            foreach (var id in viewsBeforeResume) {
-                if (seenViews.Contains (id) || !views.TryGetValue (id, out var view) || view == null || view.IsSceneView) continue;
-                views.Remove (id);
-                DestroyLocally (view);
+        void FinishResume (bool complete) {
+            if (complete) {
+                foreach (var id in snapshot.PlayersToPrune (players.Keys, LocalPlayer.Id)) {
+                    var player = GetPlayer (id);
+                    if (player != null && player != LocalPlayer) RemovePlayer (player);
+                }
+                foreach (var id in snapshot.ViewsToPrune ()) {
+                    if (!views.TryGetValue (id, out var view) || view == null || view.IsSceneView) continue;
+                    views.Remove (id);
+                    DestroyLocally (view);
+                }
+                foreach (var id in snapshot.TokensToPrune (tokens.Keys)) {
+                    // Removed while we were away; the snapshot has no State for it.
+                    tokens.Remove (id);
+                    OnTokenEvent?.Invoke (new TokenEvent (0, TokenEventKind.Removed, TokenRejectReason.None, id, 0, string.Empty, 0, string.Empty, ServerTimeMs, 0));
+                }
             }
             if (MasterClient == null || MasterClient.Id != resumeMasterId) HandleMasterChanged (resumeMasterId);
             IsResuming = false;
@@ -488,7 +502,7 @@ namespace SyncVerse {
             bool wasConnected = State != RoomState.Disconnected;
             State = RoomState.Disconnected;
             IsResuming = false;
-            resumeSnapshot = false;
+            snapshot.Reset ();
             resumeQueue.Clear ();
             resumeCredential = string.Empty;
             resumeWindowMs = 0;
@@ -545,6 +559,7 @@ namespace SyncVerse {
         }
 
         void Tick () {
+            snapshot.EndTrailingIfDue (Time.realtimeSinceStartup);
             if (IsResuming) {
                 TickResume ();
                 return;
@@ -746,6 +761,7 @@ namespace SyncVerse {
         }
 
         void HandleTokenEvent (TokenEvent e) {
+            if (e.Kind == TokenEventKind.State && snapshot.Filtering) snapshot.SeenTokens.Add (e.TokenId);
             tokens.TryGetValue (e.TokenId, out var t);
             switch (e.Kind) {
                 case TokenEventKind.Removed:
@@ -779,7 +795,16 @@ namespace SyncVerse {
 
         void HandlePlayerConnection (PlayerConnectionEvent e) {
             if (e.PlayerId == LocalPlayer.Id && LocalPlayer.Id != 0) {
-                if (e.State == PlayerConnectionState.Resumed && resumeSnapshot) FinishResume ();
+                if (e.State != PlayerConnectionState.Resumed) return;
+                switch (snapshot.OwnResumed ()) {
+                    case ResumeSnapshot.Close.Complete: FinishResume (true); break;
+                    case ResumeSnapshot.Close.Late:
+                        SyncVerseLog.Warning ("Room: our Resumed event came after the fallback closed the snapshot; nothing pruned, ignoring it");
+                        break;
+                    default:
+                        SyncVerseLog.Warning ($"Room: Resumed event for us while not resuming (resuming={IsResuming}); ignoring it");
+                        break;
+                }
                 return;
             }
             var player = GetPlayer (e.PlayerId);
@@ -953,6 +978,7 @@ namespace SyncVerse {
         // ---- receiving -------------------------------------------------------------
 
         void HandleData (ArraySegment<byte> data) {
+            snapshot.Frame (Time.realtimeSinceStartup);
             RoomMessage msg;
             try {
                 msg = RoomMessage.Decode (data);
@@ -1096,8 +1122,8 @@ namespace SyncVerse {
         }
 
         void HandlePlayerJoined (PlayerJoinedEvent e) {
-            if (resumeSnapshot) {
-                seenPlayers.Add (e.OwnerId);
+            if (snapshot.Filtering) {
+                snapshot.SeenPlayers.Add (e.OwnerId);
                 var known = GetPlayer (e.OwnerId);
                 if (known != null) {
                     var delta = new StringDictionary ();
@@ -1182,8 +1208,8 @@ namespace SyncVerse {
         }
 
         void HandleInstantiate (InstantiateMessage e) {
-            if (resumeSnapshot) {
-                seenViews.Add (e.ViewId);
+            if (snapshot.Filtering) {
+                snapshot.SeenViews.Add (e.ViewId);
                 if (views.TryGetValue (e.ViewId, out var existing) && existing != null) {
                     // Already here from before the drop: only the owner may have changed (header ownerId = current owner).
                     if (existing.OwnerId != e.OwnerId) {
@@ -1216,7 +1242,7 @@ namespace SyncVerse {
         void HandleViewMessage (ViewMessage e) {
             if (!views.TryGetValue (e.ViewId, out var view) || view == null) return;
             // The resume snapshot replays the last state of every view, ours included; ours is newer locally.
-            if (resumeSnapshot && view.IsMine && e.Type != RoomMessageType.Destroy) return;
+            if (snapshot.Filtering && view.IsMine && e.Type != RoomMessageType.Destroy) return;
             switch (e.Type) {
                 case RoomMessageType.Destroy:
                     views.Remove (e.ViewId);
@@ -1231,7 +1257,7 @@ namespace SyncVerse {
 
         void HandleRpc (RpcMessage e) {
             // Buffered RPCs in a resume snapshot for views we already had were applied before the drop.
-            if (resumeSnapshot && e.IsBuffered && viewsBeforeResume.Contains (e.ViewId)) return;
+            if (snapshot.Filtering && e.IsBuffered && snapshot.ViewsBefore.Contains (e.ViewId)) return;
             if (!views.TryGetValue (e.ViewId, out var view) || view == null) {
                 SyncVerseLog.Warning ($"Room: RPC '{e.Method}' for unknown view {e.ViewId}");
                 return;

@@ -1,0 +1,117 @@
+using System.Collections.Generic;
+
+namespace SyncVerse {
+    /// <summary>
+    /// Bookkeeping for the snapshot a resumed socket replays (CONTRACT §2.14): what arrived, and when it is safe to close.
+    /// Pure (time comes in as an argument) so the ordering rules are testable without a socket.
+    /// <para>
+    /// The server sends the snapshot right after the <see cref="ResumeResponse"/> and closes it with our own Resumed
+    /// event. Only that event proves the snapshot is complete, so only it prunes what the snapshot no longer has.
+    /// If it never comes, the snapshot is closed after <see cref="SyncVerseRoom.ResumeFinishFallbackSeconds"/> with
+    /// no snapshot frame at all (idle, not age), and nothing is pruned: what is still on its way must survive.
+    /// Until the late Resumed event, the next drop or <see cref="TrailingSeconds"/> the dedupe filters stay on, so late
+    /// snapshot frames are absorbed instead of being applied twice.
+    /// </para>
+    /// </summary>
+    internal sealed class ResumeSnapshot {
+        public enum Close {
+            /// <summary>Our Resumed event closed an open snapshot: complete, prune and flush.</summary>
+            Complete,
+            /// <summary>Our Resumed event after the fallback already closed it: nothing to do but stop filtering.</summary>
+            Late,
+            /// <summary>Our Resumed event with no resume in progress.</summary>
+            Unexpected,
+        }
+
+        /// <summary>The ResumeResponse came and our Resumed event has not (and no fallback yet).</summary>
+        public bool Open { get; private set; }
+        /// <summary>The fallback closed it; snapshot frames may still trail in.</summary>
+        public bool Trailing { get; private set; }
+        /// <summary>Snapshot frames are deduped against what we already had (Open or Trailing).</summary>
+        public bool Filtering => Open || Trailing;
+        public float LastFrameAt { get; private set; }
+        float trailEndsAt;
+
+        /// <summary>How long after a fallback close trailing snapshot frames are still deduped.</summary>
+        public const float TrailingSeconds = 5f;
+
+        public readonly HashSet<ushort> SeenPlayers = new HashSet<ushort> ();
+        public readonly HashSet<uint> SeenViews = new HashSet<uint> ();
+        public readonly HashSet<uint> ViewsBefore = new HashSet<uint> ();
+        public readonly HashSet<ushort> SeenTokens = new HashSet<ushort> ();
+
+        /// <summary>The ResumeResponse arrived (Ok). <paramref name="viewsBefore"/>: view ids we had before the drop.</summary>
+        public void Begin (float now, IEnumerable<uint> viewsBefore) {
+            Open = true;
+            Trailing = false;
+            LastFrameAt = now;
+            SeenPlayers.Clear ();
+            SeenViews.Clear ();
+            SeenTokens.Clear ();
+            ViewsBefore.Clear ();
+            foreach (var id in viewsBefore) ViewsBefore.Add (id);
+        }
+
+        /// <summary>Any frame on the resumed socket while the snapshot is open keeps it alive.</summary>
+        public void Frame (float now) {
+            if (Open) LastFrameAt = now;
+        }
+
+        /// <summary>No snapshot frame for <see cref="SyncVerseRoom.ResumeFinishFallbackSeconds"/>: close it without pruning.</summary>
+        public bool IdleOverdue (float now) => Open && now - LastFrameAt >= SyncVerseRoom.ResumeFinishFallbackSeconds;
+
+        public void CloseByFallback (float now) {
+            Open = false;
+            Trailing = true;
+            trailEndsAt = now + TrailingSeconds;
+        }
+
+        public void EndTrailingIfDue (float now) {
+            if (Trailing && now >= trailEndsAt) Trailing = false;
+        }
+
+        public Close OwnResumed () {
+            if (Open) {
+                Open = false;
+                Trailing = false;
+                return Close.Complete;
+            }
+            if (Trailing) {
+                Trailing = false;
+                return Close.Late;
+            }
+            return Close.Unexpected;
+        }
+
+        /// <summary>A socket dropped or the room was torn down: nothing of this snapshot carries over.</summary>
+        public void Reset () {
+            Open = false;
+            Trailing = false;
+            SeenPlayers.Clear ();
+            SeenViews.Clear ();
+            SeenTokens.Clear ();
+            ViewsBefore.Clear ();
+        }
+
+        /// <summary>Players to drop at a complete close: known before, not in the snapshot, not us.</summary>
+        public List<ushort> PlayersToPrune (IEnumerable<ushort> known, ushort localId) {
+            var drop = new List<ushort> ();
+            foreach (var id in known) if (id != localId && !SeenPlayers.Contains (id)) drop.Add (id);
+            return drop;
+        }
+
+        /// <summary>Views to drop at a complete close: had before the drop, not replayed.</summary>
+        public List<uint> ViewsToPrune () {
+            var drop = new List<uint> ();
+            foreach (var id in ViewsBefore) if (!SeenViews.Contains (id)) drop.Add (id);
+            return drop;
+        }
+
+        /// <summary>Tokens to drop at a complete close: known locally, no State in the snapshot (removed while we were away).</summary>
+        public List<ushort> TokensToPrune (IEnumerable<ushort> known) {
+            var drop = new List<ushort> ();
+            foreach (var id in known) if (!SeenTokens.Contains (id)) drop.Add (id);
+            return drop;
+        }
+    }
+}
