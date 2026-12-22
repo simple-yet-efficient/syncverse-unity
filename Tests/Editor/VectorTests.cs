@@ -91,7 +91,8 @@ namespace SyncVerse.Tests {
                 case JoinAsPlayerRequest m:
                     Assert.AreEqual (expected.Value<string> ("name"), m.Name);
                     CollectionAssert.AreEquivalent (Dict (expected["props"]), m.Props);
-                    encoded = JoinAsPlayerRequest.Encode (m.Name, m.Props);
+                    Assert.AreEqual ((JoinFlags) (expected["flags"] != null ? expected.Value<int> ("flags") : 0), m.Flags);
+                    encoded = JoinAsPlayerRequest.Encode (m.Name, m.Props, m.Flags);
                     break;
                 case PropsRequest m:
                     CollectionAssert.AreEquivalent (Dict (expected["props"]), m.Props);
@@ -169,8 +170,73 @@ namespace SyncVerse.Tests {
                     Assert.AreEqual (expected.Value<bool> ("isVisible"), m.IsVisible);
                     CollectionAssert.AreEquivalent (Dict (expected["props"]), m.Props);
                     CollectionAssert.AreEquivalent (Dict (expected["publicProps"]), m.PublicProps);
-                    encoded = JoinAsPlayerResponse.Encode (m.OwnerId, m.Status, m.MasterClientId, m.IsOpen, m.IsVisible, m.Props, m.PublicProps);
+                    if (expected["extra"] is JObject extra) {
+                        Assert.IsNotNull (m.Extra, "extra");
+                        CollectionAssert.AreEqual (extra["features"].ToObject<string[]> (), m.Extra.Features);
+                        Assert.AreEqual (extra.Value<string> ("resumeCredential"), m.Extra.ResumeCredential);
+                        Assert.AreEqual (extra.Value<int> ("resumeWindowMs"), m.Extra.ResumeWindowMs);
+                    } else {
+                        Assert.IsNull (m.Extra, "extra");
+                    }
+                    encoded = JoinAsPlayerResponse.Encode (m.OwnerId, m.Status, m.MasterClientId, m.IsOpen, m.IsVisible, m.Props, m.PublicProps, m.Extra);
                     break;
+                case ResumeRequest m:
+                    Assert.AreEqual (expected.Value<string> ("credential"), m.Credential);
+                    encoded = ResumeRequest.Encode (m.OwnerId, m.Credential);
+                    break;
+                case ResumeResponse m:
+                    Assert.AreEqual ((ResumeStatus) expected.Value<int> ("status"), m.Status);
+                    Assert.AreEqual (expected.Value<int> ("masterClientId"), m.MasterClientId);
+                    Assert.AreEqual (expected.Value<bool> ("isOpen"), m.IsOpen);
+                    Assert.AreEqual (expected.Value<bool> ("isVisible"), m.IsVisible);
+                    CollectionAssert.AreEquivalent (Dict (expected["props"]), m.Props);
+                    CollectionAssert.AreEquivalent (Dict (expected["publicProps"]), m.PublicProps);
+                    Assert.AreEqual (expected.Value<string> ("credential"), m.Credential);
+                    Assert.AreEqual (expected.Value<int> ("resumeWindowMs"), m.ResumeWindowMs);
+                    encoded = ResumeResponse.Encode (m.OwnerId, m.Status, m.MasterClientId, m.IsOpen, m.IsVisible, m.Props, m.PublicProps, m.Credential, m.ResumeWindowMs);
+                    break;
+                case PlayerConnectionEvent m:
+                    Assert.AreEqual ((PlayerConnectionState) expected.Value<int> ("state"), m.State);
+                    encoded = PlayerConnectionEvent.Encode (m.PlayerId, m.State);
+                    break;
+                case TokenSetRequest m:
+                    Assert.AreEqual (expected.Value<int> ("tokenId"), m.TokenId);
+                    Assert.AreEqual (expected.Value<int> ("holderId"), m.HolderId);
+                    Assert.AreEqual (expected.Value<string> ("holderKey"), m.HolderKey);
+                    Assert.AreEqual (expected.Value<uint> ("deadline"), m.Deadline);
+                    Assert.AreEqual (expected.Value<int> ("catchGraceMs"), m.CatchGraceMs);
+                    Assert.AreEqual (expected.Value<int> ("maxExtendMs"), m.MaxExtendMs);
+                    encoded = TokenSetRequest.Encode (m.OwnerId, m.TokenId, m.HolderId, m.HolderKey, m.Deadline, m.CatchGraceMs, m.MaxExtendMs);
+                    break;
+                case TokenPassRequest m:
+                    Assert.AreEqual (expected.Value<int> ("tokenId"), m.TokenId);
+                    Assert.AreEqual (expected.Value<string> ("fromKey"), m.FromKey);
+                    Assert.AreEqual (expected.Value<int> ("toPlayerId"), m.ToPlayerId);
+                    Assert.AreEqual (expected.Value<string> ("toKey"), m.ToKey);
+                    encoded = TokenPassRequest.Encode (m.OwnerId, m.TokenId, m.FromKey, m.ToPlayerId, m.ToKey);
+                    break;
+                case TokenEvent m:
+                    Assert.AreEqual ((TokenEventKind) expected.Value<int> ("kind"), m.Kind);
+                    Assert.AreEqual ((TokenRejectReason) expected.Value<int> ("reason"), m.Reason);
+                    Assert.AreEqual (expected.Value<int> ("tokenId"), m.TokenId);
+                    Assert.AreEqual (expected.Value<int> ("holderId"), m.HolderId);
+                    Assert.AreEqual (expected.Value<string> ("holderKey"), m.HolderKey);
+                    Assert.AreEqual (expected.Value<int> ("fromId"), m.FromId);
+                    Assert.AreEqual (expected.Value<string> ("fromKey"), m.FromKey);
+                    Assert.AreEqual (expected.Value<uint> ("serverTime"), m.ServerTime);
+                    Assert.AreEqual (expected.Value<uint> ("deadline"), m.Deadline);
+                    encoded = TokenEvent.Encode (m.ActorId, m.Kind, m.Reason, m.TokenId, m.HolderId, m.HolderKey, m.FromId, m.FromKey, m.ServerTime, m.Deadline);
+                    break;
+                case PlayerRttEvent m: {
+                    var rtts = (JArray) expected["rtts"];
+                    Assert.AreEqual (rtts.Count, m.Rtts.Length, "rtt count");
+                    for (int i = 0; i < rtts.Count; i++) {
+                        Assert.AreEqual (rtts[i].Value<int> ("playerId"), m.Rtts[i].PlayerId);
+                        Assert.AreEqual (rtts[i].Value<int> ("rttMs"), m.Rtts[i].RttMs);
+                    }
+                    encoded = PlayerRttEvent.Encode (m.Rtts);
+                    break;
+                }
                 case PlayerJoinedEvent m:
                     Assert.AreEqual (expected.Value<string> ("name"), m.Name);
                     CollectionAssert.AreEquivalent (Dict (expected["props"]), m.Props);

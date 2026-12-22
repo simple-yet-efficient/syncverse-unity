@@ -8,6 +8,13 @@ namespace SyncVerse {
         public SyncVerseRoom Room { get; }
         public bool IsLocal { get; }
         public bool IsMasterClient => Room != null && Room.MasterClient == this;
+        /// <summary>
+        /// Round trip between this player and the room server in ms, measured by the server (feature "rtt", see
+        /// <see cref="SyncVerseRoom.OnPlayerRttUpdated"/>). -1 when unknown or while the player is reconnecting.
+        /// </summary>
+        public int ServerRtt { get; internal set; } = -1;
+        /// <summary>False while the player's seat is held after a drop (feature "resume"); see <see cref="SyncVerseRoom.OnPlayerConnectionChanged"/>.</summary>
+        public bool IsConnected { get; internal set; } = true;
 
         internal Player (SyncVerseRoom room, ushort id, string nickName, bool isLocal) {
             Room = room;

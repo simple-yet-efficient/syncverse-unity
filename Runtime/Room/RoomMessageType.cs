@@ -22,12 +22,20 @@ namespace SyncVerse {
         SetMasterClient = 0x0c,
         /// <summary>Asks for a datagram side channel for Unreliable state (CONTRACT §2.13, pilot). Joined players only. Older servers answer ErrorEvent(InvalidMessage).</summary>
         DatagramBindRequest = 0x0d,
+        /// <summary>First frame of a <c>?resume=1</c> socket: reclaim a held seat (server 0.6.0, feature "resume", CONTRACT §2.14).</summary>
+        ResumeRequest = 0x0e,
+        /// <summary>Master client creates, re-arms or removes a server-held token (feature "token", CONTRACT §2.15).</summary>
+        TokenSet = 0x0f,
+        /// <summary>The token holder passes it on; the server judges it (feature "token").</summary>
+        TokenPass = 0x10,
 
         // server → client responses
         JoinAsPlayerResponse = 0x11,
         PongResponse = 0x12,
         VoiceGrantResponse = 0x13,
         DatagramBindResponse = 0x14,
+        /// <summary>Answer to <see cref="ResumeRequest"/> (server 0.6.0).</summary>
+        ResumeResponse = 0x15,
 
         // server → client events
         PlayerJoinedEvent = 0x21,
@@ -42,6 +50,12 @@ namespace SyncVerse {
         ErrorEvent = 0x2a,
         /// <summary>To the kicked player only, right before the server closes the socket (4009).</summary>
         KickedEvent = 0x2b,
+        /// <summary>A player's socket dropped and its seat is held, or it came back (server 0.6.0, feature "resume").</summary>
+        PlayerConnectionEvent = 0x2c,
+        /// <summary>Server-held token state change or rejection (server 0.6.0, feature "token").</summary>
+        TokenEvent = 0x2d,
+        /// <summary>Server-measured RTT per player (server 0.6.0, feature "rtt"; only after joining with <see cref="JoinFlags.Rtt"/>).</summary>
+        PlayerRttEvent = 0x2e,
 
         // view messages (relayed): header + u32 viewId, payload from offset 8
         Instantiate = 0x31,
@@ -61,6 +75,60 @@ namespace SyncVerse {
         AlreadyJoined = 4,
         /// <summary>The room's master client kicked this client and the rejoin block (server KICK_BAN_MS) has not run out.</summary>
         Kicked = 5,
+    }
+
+    /// <summary>Trailing byte of <see cref="JoinAsPlayerRequest"/> (server 0.6.0). Send only to servers that advertise the matching feature.</summary>
+    [System.Flags]
+    public enum JoinFlags : byte {
+        None = 0,
+        /// <summary>Hold my seat if my socket drops and give me a resume credential (feature "resume").</summary>
+        Resume = 1,
+        /// <summary>Send me <see cref="PlayerRttEvent"/> (feature "rtt").</summary>
+        Rtt = 2,
+    }
+
+    public enum ResumeStatus : byte {
+        Ok = 0,
+        /// <summary>No held seat with that id (or the window ended). Join again.</summary>
+        NotFound = 1,
+        /// <summary>Wrong, used or oversized credential.</summary>
+        Denied = 2,
+        /// <summary>The server has resume turned off.</summary>
+        Unavailable = 3,
+    }
+
+    public enum PlayerConnectionState : byte {
+        /// <summary>The socket dropped; the seat is held for the resume window.</summary>
+        Suspended = 0,
+        /// <summary>The player resumed on a new socket.</summary>
+        Resumed = 1,
+    }
+
+    public enum TokenEventKind : byte {
+        /// <summary>Snapshot of one token (late join / resume).</summary>
+        State = 0,
+        Set = 1,
+        Pass = 2,
+        /// <summary>Your TokenSet / TokenPass was refused; sent to you only. See <see cref="TokenRejectReason"/>.</summary>
+        Rejected = 3,
+        /// <summary>The deadline passed; FromId is who held it. Fires once per arm.</summary>
+        Expired = 4,
+        /// <summary>The holder left for good; FromId is who it was. The token is now unheld and disarmed.</summary>
+        HolderGone = 5,
+        Removed = 6,
+    }
+
+    public enum TokenRejectReason : byte {
+        None = 0,
+        UnknownToken = 1,
+        NotArmed = 2,
+        Expired = 3,
+        NotHolder = 4,
+        WrongKey = 5,
+        UnknownTarget = 6,
+        NotMaster = 7,
+        TooManyTokens = 8,
+        BadRequest = 9,
     }
 
     public enum VoiceGrantStatus : byte {

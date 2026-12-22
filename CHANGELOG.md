@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+Additive; still wire protocol 2. Every new behaviour is feature-detected from the server's join response (syncverse-server 0.6.0 lists `resume`, `token`, `rtt`); against an older server nothing changes.
+
+- `SyncVerseRoom.Features` / `HasFeature (string)`: the Welcome features, replaced on join by the list the room's node sends in the `JoinAsPlayerResponse` trailer (`JoinExtra`).
+- Seat resume (`resume`): `JoinAsPlayerRequest` carries `JoinFlags.Resume` when `SyncVerseRoom.AutoResume` is on (default). If the socket drops without `Leave ()`, the room reconnects to `<room url>?resume=1` and presents the single-use credential from the join trailer inside a `ResumeRequest` (0x0E), never in the URL. Within `RESUME_WINDOW_MS` (default 5 s) the player keeps its id, the master role, view ownership and held tokens. The game sees no leave and no rejoin. It only gets `OnConnectionLost` and `OnResumed`. Sends made while resuming are queued (reliable frames only, up to `MaxQueuedWhileResuming` = 256). State frames are dropped and the next tick sends fresh state. If the window runs out, the room cleans up as on a disconnect. Other players get `OnPlayerConnectionChanged (player, connected)` and `Player.IsConnected`.
+- Server-held tokens (`token`): `TokenSet`, `TokenRemove` (master client only), `TokenPass`, `OnTokenEvent (TokenEvent)`, `Tokens` (`TokenState` per id). The relay checks the holder and the deadline on server time. It answers a late or wrong pass with `TokenEventKind.Rejected`, fires `Expired` once and `HolderGone` when the holder leaves for good.
+- Server RTT (`rtt`): with `ReceiveServerRtt` (default on) the relay sends every player's smoothed WebSocket ping RTT about every 2 s. Read it from `Player.ServerRtt` (-1 = unknown); `OnPlayerRttUpdated` fires after each batch.
+- `SetMasterClient (Player)` now does nothing (it logs an error) when the server doesn't list `setMasterClient` or the target is reconnecting (`Player.IsConnected` false).
+- Messages: `ResumeRequest` 0x0E, `TokenSetRequest` 0x0F, `TokenPassRequest` 0x10, `ResumeResponse` 0x15, `PlayerConnectionEvent` 0x2C, `TokenEvent` 0x2D, `PlayerRttEvent` 0x2E; `JoinAsPlayerRequest.Flags`, `JoinAsPlayerResponse.Extra`. `CONTRACT.md` §2.14 to §2.17 and the golden vectors are synced with the server.
+
 ## 0.5.0
 
 Additive; still wire protocol 2. `pingRtt` needs syncverse-server 0.4.0+ (feature-detected); the datagram side channel needs a server that advertises it, and native WebRTC additionally needs `com.unity.webrtc` 3.0+ (Unity 6) plus `SyncVerseSettings.NativeWebRtc`. Everything else stays on the WebSocket as before.
