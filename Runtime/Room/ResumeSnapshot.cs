@@ -50,10 +50,25 @@ namespace SyncVerse {
         public readonly HashSet<uint> ViewsBefore = new HashSet<uint> ();
         public readonly HashSet<ushort> SeenTokens = new HashSet<ushort> ();
 
+        /// <summary>A MasterClientChanged came after the ResumeResponse: it is newer than the response's master.</summary>
+        public bool MasterChangedLive { get; private set; }
+
+        /// <summary>A MasterClientChanged arrived on this socket.</summary>
+        public void MasterChanged () {
+            if (Open || Trailing) MasterChangedLive = true;
+        }
+
+        /// <summary>
+        /// A buffered RPC for a view we had before the drop, while the snapshot is open: a replay of one we already ran.
+        /// After a fallback close the snapshot (one write, right after the response) is in, so what trails is live.
+        /// </summary>
+        public bool DropsReplayedRpc (uint viewId, bool isBuffered) => Open && isBuffered && ViewsBefore.Contains (viewId);
+
         /// <summary>The ResumeResponse arrived (Ok). <paramref name="viewsBefore"/>: view ids we had before the drop.</summary>
         public void Begin (float now, IEnumerable<uint> viewsBefore) {
             Open = true;
             Trailing = false;
+            MasterChangedLive = false;
             LastFrameAt = now;
             OpenedAt = now;
             SeenPlayers.Clear ();
@@ -83,8 +98,11 @@ namespace SyncVerse {
             trailEndsAt = now + TrailingSeconds;
         }
 
-        public void EndTrailingIfDue (float now) {
-            if (Trailing && now >= trailEndsAt) Trailing = false;
+        /// <summary>True when this call ended the trailing window (no late Resumed came): time for the deferred reconcile.</summary>
+        public bool EndTrailingIfDue (float now) {
+            if (!Trailing || now < trailEndsAt) return false;
+            Trailing = false;
+            return true;
         }
 
         public Close OwnResumed () {
@@ -104,6 +122,7 @@ namespace SyncVerse {
         public void Reset () {
             Open = false;
             Trailing = false;
+            MasterChangedLive = false;
             SeenPlayers.Clear ();
             SeenViews.Clear ();
             SeenTokens.Clear ();

@@ -95,6 +95,39 @@ namespace SyncVerse.Tests {
         }
 
         [Test]
+        public void TheTrailingEndSaysSoOnce () {
+            var s = Begun ();
+            s.CloseByFallback (At);
+            Assert.IsFalse (s.EndTrailingIfDue (At + 1f));
+            Assert.IsTrue (s.EndTrailingIfDue (At + ResumeSnapshot.TrailingSeconds), "time for the deferred reconcile");
+            Assert.IsFalse (s.EndTrailingIfDue (At + ResumeSnapshot.TrailingSeconds + 1f), "only once");
+        }
+
+        [Test]
+        public void BufferedRpcsOnOldViewsAreDroppedOnlyWhileTheSnapshotIsOpen () {
+            var s = Begun (10);
+            Assert.IsTrue (s.DropsReplayedRpc (10, true), "a replay of one we already ran");
+            Assert.IsFalse (s.DropsReplayedRpc (10, false), "unbuffered is live");
+            Assert.IsFalse (s.DropsReplayedRpc (11, true), "a view new to us: run its log");
+            s.CloseByFallback (At + Fallback);
+            Assert.IsTrue (s.Filtering);
+            Assert.IsFalse (s.DropsReplayedRpc (10, true), "after the fallback the snapshot is in; what trails is live");
+        }
+
+        [Test]
+        public void AMasterChangeCountsOnlyAfterTheResponse () {
+            var s = new ResumeSnapshot ();
+            s.MasterChanged ();
+            Assert.IsFalse (s.MasterChangedLive, "no snapshot open: nothing to protect");
+            s.Begin (At, new uint[0]);
+            Assert.IsFalse (s.MasterChangedLive, "Begin clears it");
+            s.MasterChanged ();
+            Assert.IsTrue (s.MasterChangedLive);
+            s.Reset ();
+            Assert.IsFalse (s.MasterChangedLive);
+        }
+
+        [Test]
         public void AResumedWithNoResumeInProgressIsUnexpected () {
             Assert.AreEqual (ResumeSnapshot.Close.Unexpected, new ResumeSnapshot ().OwnResumed ());
         }
