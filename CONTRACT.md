@@ -18,7 +18,7 @@ Source of truth in code: `src/roomMessages/*.ts`, `src/masterMessages/*.ts` (ser
 | Frame limit | `MAX_PAYLOAD`, default 64 KiB. uWS closes the socket on a bigger frame. Client `Protocol.MaxFrameSize` matches the default. |
 | Send queue | Rooms: `MAX_BACKPRESSURE`, default 4 MiB queued per socket. A socket above it is closed by the server (abnormal close, no `ErrorEvent`); the client rejoins and gets the replay again. Before this, uWS silently dropped frames above 64 KiB queued and kept the socket open. |
 | Frame kind | **Everything is a binary frame**, master JSON included. The WebGL transport ignores text frames. |
-| Idle / pings | Server: `idleTimeout = 0`, no WebSocket-level pings. Rooms: a socket that has sent at least one `PingRequest` and then nothing at all (no ping, no frame) for `ROOM_IDLE_EVICT_MS` (default 20 s since server 0.3.1, 10 s on 0.3.0; 0 = off) is closed with **4008** `idle` (§2.6). Sockets that never pinged are never evicted. |
+| Idle / pings | Server: `idleTimeout = 0`. Since server 0.6.0 the rooms server sends a WebSocket-level ping to every joined socket each `RTT_PING_MS` (default 2 s, 0 = off) and measures the pong for server-side RTT (§2.16); clients need do nothing, browsers and SimpleWebTransport answer pings themselves. Rooms: a socket that has sent at least one `PingRequest` and then nothing at all (no ping, no frame) for `ROOM_IDLE_EVICT_MS` (default 20 s since server 0.3.1, 10 s on 0.3.0; 0 = off) is closed with **4008** `idle` (§2.6). Sockets that never pinged are never evicted. |
 | Compression | Disabled (frames are tiny; SimpleWebTransport never negotiates it). |
 | Query params | `/master?appId=&token=&protocol=` and `/rooms/<id>?ticket=`. Query strings because WebGL cannot set headers. Self-hosted servers ignore `appId`/`token`/`protocol`; `ticket` is required only by servers in node mode (cloud). |
 | Integers | Little-endian. |
@@ -41,12 +41,12 @@ Two encodings:
 Right after the socket opens, the server sends:
 
 ```json
-{ "type": 48, "protocol": 2, "serverVersion": "0.4.0", "features": ["idleEvict", "kickPlayer", "setMasterClient", "pingRtt", "telemetry"] }
+{ "type": 48, "protocol": 2, "serverVersion": "0.6.0", "features": ["idleEvict", "kickPlayer", "setMasterClient", "pingRtt", "telemetry", "resume", "token", "rtt"] }
 ```
 
 `type` 48 = `Welcome` (0x30). The client compares `protocol` with its own `Protocol.Version` and disconnects on mismatch (`OnConnectFailed`). The client only reports "connected" after this frame. Cloud servers add `"region": "eu"`.
 
-`features` (server 0.3.0+) lists additive rooms-channel features, so clients can feature-detect without a protocol bump. Absent = none of them. Current values: `idleEvict` (close 4008 on silence after pinging), `kickPlayer` (`KickPlayer` 0x0b / `KickedEvent` 0x2b / close 4009 / join status `Kicked`), `setMasterClient` (`SetMasterClient` 0x0c), `pingRtt` (server 0.4.0: `PingRequest` may carry a trailing `u16 lastRttMs`, §2.6), `telemetry` (server 0.4.0, only when the server has `TELEMETRY_DIR`: `POST /telemetry` net-stat beacons, §1.7). A client uses a feature only after it sees its string. Older servers answer an unknown request with `ErrorEvent(InvalidMessage, "Unknown message type N")` and keep the socket.
+`features` (server 0.3.0+) lists additive rooms-channel features, so clients can feature-detect without a protocol bump. Absent = none of them. Current values: `idleEvict` (close 4008 on silence after pinging), `kickPlayer` (`KickPlayer` 0x0b / `KickedEvent` 0x2b / close 4009 / join status `Kicked`), `setMasterClient` (`SetMasterClient` 0x0c), `pingRtt` (server 0.4.0: `PingRequest` may carry a trailing `u16 lastRttMs`, §2.6), `telemetry` (server 0.4.0, only when the server has `TELEMETRY_DIR`: `POST /telemetry` net-stat beacons, §1.7), and since server 0.6.0, each only when configured on: `resume` (seat hold and resume, §2.14; `RESUME_WINDOW_MS` > 0), `token` (server-held tokens, §2.15; `MAX_TOKENS_PER_ROOM` > 0), `rtt` (server-measured RTT per player, §2.16; `RTT_PING_MS` and `RTT_BROADCAST_MS` > 0). The same list for the node that hosts the room comes back in the `JoinAsPlayerResponse` trailer (§2.7); when they differ (cloud), the join response wins. A client uses a feature only after it sees its string. Older servers answer an unknown request with `ErrorEvent(InvalidMessage, "Unknown message type N")` and keep the socket.
 
 **Refused connections.** Refusals happen **before** the WebSocket exists: the upgrade is answered with an HTTP error, so a refused client costs the server nothing.
 
@@ -204,14 +204,20 @@ Self-hosted (`MODE=all`): the rooms server only upgrades if the room exists on i
 
 Cloud nodes (`MODE=node`) require `?ticket=`: an Ed25519-signed token minted by the gateway (`base64url(JSON claims).base64url(signature)`), naming this room id and node, valid 30 s. The node creates the room from the ticket's claims if it does not host it yet; a node that is draining, full or at socket capacity refuses that creation with HTTP 503 (code 9 ServiceUnavailable) and gives the room name back immediately (lobby gets `RoomDestroyedEvent`), so the client can simply create the room again and land on another node. Joining a room the node already hosts is never refused for capacity. A missing / expired / forged ticket is refused before the upgrade with HTTP 401 (code 10 InvalidTicket), a full project quota with 429 (code 4 QuotaExceeded); see §1.1 "Refused connections" and `GET /rooms/<id>/check`.
 
+**Resume sockets** (feature `resume`, §2.14): `<RoomInfo.server>?resume=1` with **no** ticket (the original ticket has long expired) upgrades only while the room is live on this node (else HTTP 404, code 11), takes no CCU slot and receives nothing until it presents a valid `ResumeRequest`. The credential travels inside that binary frame, never in the URL, so proxies and access logs never see it.
+
 ### 2.2 Connection states
 
 ```
 open ──► Viewer ──JoinAsPlayerRequest──► Player ──LeaveRequest / close──► gone
+                                            │  ▲
+                        drop (Resume flag)  ▼  │ ResumeRequest on a ?resume=1 socket
+                                          Held ──window over──► gone
 ```
 
 * **Viewer**: socket open, not a player. Receives every relayed frame and event. May send only `JoinAsPlayerRequest`; anything else gets `ErrorEvent(NotJoined)` and is dropped. Not counted in `players`, cannot affect the room.
 * **Player**: has a u16 id ≥ 1, counted, may own views, send RPCs, etc.
+* **Held** (server 0.6.0, §2.14): a player whose socket dropped without `LeaveRequest` and who joined with `JoinFlags.Resume`. Keeps id, master role, views, buffered entries and tokens for `RESUME_WINDOW_MS`; others see `PlayerConnectionEvent(Suspended)`, not `PlayerLeftEvent`.
 
 ### 2.3 What the server sends on open
 
@@ -220,6 +226,8 @@ Before the client sends anything:
 1. `PlayerJoinedEvent` for every current player, in join order (id, name, props).
 2. The room's **buffered log** (§2.9), in order: `Instantiate` frames and buffered RPC frames, byte-exact as originally received except that header `ownerId` reflects the **current** owner after transfers.
 3. The **last state frame** (`Unreliable` or `Reliable`) of every view that ever sent one, so idle objects show their current pose instead of their spawn pose. Cached per view id; replaced by each newer frame, dropped on `Destroy` and when the owner leaves, header `ownerId` rewritten on transfer. Scene views are included.
+
+4. (server 0.6.0, feature `token`) one `TokenEvent(kind State)` per server-held token (§2.15).
 
 This is the late-join state sync. A client must handle these before it has an id. The Unity client instantiates remote objects, executes buffered RPCs and applies state while still a viewer.
 
@@ -244,7 +252,7 @@ View messages (`0x31..0x37`):
 
 | Name | Value | Dir | Body |
 |---|---|---|---|
-| JoinAsPlayerRequest | 0x01 | C→S | `string name`, `StringDictionary props` |
+| JoinAsPlayerRequest | 0x01 | C→S | `string name`, `StringDictionary props`, then optionally `u8 joinFlags` (server 0.6.0; `JoinFlags` bits, send only to servers that advertise the feature) |
 | UpdateMyProps | 0x02 | C→S | `StringDictionary delta` |
 | LeaveRequest | 0x03 | C→S | — |
 | SetRoomPublicProps | 0x04 | C→S | `StringDictionary delta` (master only) |
@@ -257,10 +265,14 @@ View messages (`0x31..0x37`):
 | KickPlayer | 0x0b | C→S | `u16 targetPlayerId, u8 reason` (master only; `reason` opaque, 0 = none). Additive, feature `kickPlayer` |
 | SetMasterClient | 0x0c | C→S | `u16 newMasterId` (master only). Additive, feature `setMasterClient` |
 | DatagramBindRequest | 0x0d | C→S | `u32 requestId` (opaque, echoed). Joined players only. Additive (protocol stays 2), §2.13. |
-| JoinAsPlayerResponse | 0x11 | S→C | `u16 status, u16 masterClientId, u8 isOpen, u8 isVisible, StringDictionary props, StringDictionary publicProps` |
+| ResumeRequest | 0x0e | C→S | `string credential`; header `ownerId` = the player id to resume. Only as the first frame of a `?resume=1` socket. Feature `resume`, §2.14 |
+| TokenSet | 0x0f | C→S | `u16 tokenId, u16 holderId, string holderKey, u32 deadline, u16 catchGraceMs, u16 maxExtendMs` (master only). Feature `token`, §2.15 |
+| TokenPass | 0x10 | C→S | `u16 tokenId, string fromKey, u16 toPlayerId, string toKey`. Feature `token`, §2.15 |
+| JoinAsPlayerResponse | 0x11 | S→C | `u16 status, u16 masterClientId, u8 isOpen, u8 isVisible, StringDictionary props, StringDictionary publicProps`, then on success only (server 0.6.0): `u8 n, n × string feature, string resumeCredential ("" = none), u16 resumeWindowMs (0 when no credential)` |
 | PongResponse (server: `Pong`) | 0x12 | S→C | `u32 clientTime` (echoed), `u32 serverTime` (server's monotonic clock in ms, wraps every ~49 days, use differences only); `ownerId` = your id or 0 |
 | VoiceGrantResponse | 0x13 | S→C (asker only) | `u32 requestId` (echoed), `u8 status` (0 Ok, 1 Unavailable), `string grant` ("" unless Ok); `ownerId` = your id |
 | DatagramBindResponse | 0x14 | S→C (asker only) | `u32 requestId` (echoed), `u8 status` (0 Ok, 1 Unavailable), `string url`, `string token`, `u16 maxDatagramSize`, `string certHash` (base64 SHA-256 of the certificate DER, "" = CA-trusted), `u8 transports` (`DatagramTransport` bits the token works on); strings "", size 0 and transports 0 unless Ok; `ownerId` = your id |
+| ResumeResponse | 0x15 | S→C (resumer only) | `u8 status, u16 masterClientId, u8 isOpen, u8 isVisible, StringDictionary props, StringDictionary publicProps, string credential, u16 resumeWindowMs`; `ownerId` = your id (0 unless Ok); props are full, not deltas; `credential` is the next one ("" unless Ok). §2.14 |
 | PlayerJoinedEvent | 0x21 | S→C | `string name, StringDictionary props` |
 | PlayerPropsUpdatedEvent | 0x22 | S→C | `StringDictionary delta` |
 | PlayerLeftEvent | 0x23 | S→C | — |
@@ -272,6 +284,9 @@ View messages (`0x31..0x37`):
 | OwnershipRequestedEvent | 0x29 | S→C (owner only) | `u32 viewId` (`ownerId` = requester) |
 | ErrorEvent | 0x2a | S→C | `u16 code, string message` |
 | KickedEvent | 0x2b | S→C (kicked player only) | `u8 reason` (from `KickPlayer`), `u32 rejoinBlockedSeconds` (0 = may rejoin at once); `ownerId` = the master who kicked. Followed by close 4009 |
+| PlayerConnectionEvent | 0x2c | S→C | `u8 state` (0 Suspended, 1 Resumed); `ownerId` = the player. §2.14 |
+| TokenEvent | 0x2d | S→C | `u8 kind, u8 reason, u16 tokenId, u16 holderId, string holderKey, u16 fromId, string fromKey, u32 serverTime, u32 deadline`; `ownerId` = actor (0 for server-fired kinds). §2.15 |
+| PlayerRttEvent | 0x2e | S→C (JoinFlags.Rtt only) | `u8 count, count × (u16 playerId, u16 rttMs)`; `ownerId` 0. §2.16 |
 | Instantiate | 0x31 | C→S→C | view header + `u8 ownershipMode, string prefab, f32×3 position, f32×4 rotation (x y z w), u16 dataLen, data` |
 | Destroy | 0x32 | C→S→C | view header, empty payload |
 | Unreliable | 0x33 | C→S→C | view header + opaque payload |
@@ -281,6 +296,8 @@ View messages (`0x31..0x37`):
 | LastBufferedRPC | 0x37 | C→S→C | view header + RPC body |
 
 Enums: `JoinAsPlayerResponseStatus` 0 Success, 1 UnknownError, 2 RoomFull, 3 RoomClosed, 4 AlreadyJoined, 5 Kicked (kicked from this room by its master and still blocked, §2.7). `OwnershipMode` 0 Fixed, 1 Takeover, 2 Request. `VoiceGrantStatus` 0 Ok, 1 Unavailable. `DatagramBindStatus` 0 Ok, 1 Unavailable. `DatagramTransport` (bit flags) 1 WebTransport, 2 WebRtc. `RoomErrorCode` 0 Unknown, 1 NotJoined, 2 NotMasterClient, 3 NotOwner, 4 InvalidMessage, 5 BufferLimit, 6 UnknownView, 7 OwnershipDenied, 8 InvalidTarget, 9 UnknownPlayer, (10, 11 reserved), 12 RateLimited, 13 Kicked.
+
+Server 0.6.0: `JoinFlags` (bits) 1 Resume (hold my seat on a drop, issue a credential), 2 Rtt (send me `PlayerRttEvent`). `ResumeStatus` 0 Ok, 1 NotFound (no such seat, or the window ended), 2 Denied (wrong or used credential), 3 Unavailable (resume off). `PlayerConnectionState` 0 Suspended, 1 Resumed. `TokenEventKind` 0 State, 1 Set, 2 Pass, 3 Rejected, 4 Expired, 5 HolderGone, 6 Removed. `TokenRejectReason` 0 None, 1 UnknownToken, 2 NotArmed, 3 Expired, 4 NotHolder, 5 WrongKey, 6 UnknownTarget, 7 NotMaster, 8 TooManyTokens, 9 BadRequest. `TOKEN_HOLDER_MASTER` = 0xFFFF.
 
 ### 2.6 Validation and errors
 
@@ -294,13 +311,13 @@ Rules, in the order the server checks them:
 3. Header `ownerId` must equal the sender's player id → else `InvalidMessage`.
 4. Per-message rules below.
 
-Close codes: `1000` after `LeaveRequest`, `4000` when the room is destroyed under you (empty-room TTL or closed by the operator), `4001` malformed frame, `4002` kicked by the operator (preceded by `ErrorEvent(Kicked)`), `4008` idle (pinged before, then silent for `ROOM_IDLE_EVICT_MS`), `4009` kicked by the room's master client (preceded by `KickedEvent`). 4008 and 4009 run the normal leave path (§3): `PlayerLeftEvent`, view cleanup, a new master if the leaver was master. Refusals never reach a socket (HTTP errors, §1.1).
+Close codes: `1000` after `LeaveRequest`, `4000` when the room is destroyed under you (empty-room TTL or closed by the operator), `4001` malformed frame, `4002` kicked by the operator (preceded by `ErrorEvent(Kicked)`), `4008` idle (pinged before, then silent for `ROOM_IDLE_EVICT_MS`), `4009` kicked by the room's master client (preceded by `KickedEvent`). `4010` resume failed (a `?resume=1` socket that sent anything but `ResumeRequest`/`PingRequest`, sent nothing within `RESUME_HANDSHAKE_MS` (default 3 s), or was refused; the `ResumeResponse` before it says why), `4011` superseded (your seat was resumed on a newer socket). 4008 and 4009 run the normal leave path (§3): `PlayerLeftEvent`, view cleanup, a new master if the leaver was master. Any other close of a player who joined with `JoinFlags.Resume` (1006, a proxy timeout, a network switch) first holds the seat (§2.14); `LeaveRequest`, a clean close from the client (1000, or 1005: a close frame without a status), 4001, 4002, 4009 never do. Refusals never reach a socket (HTTP errors, §1.1).
 
 Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within one second are dropped; the first dropped frame of each second is answered with `ErrorEvent(RateLimited)`. The socket stays open.
 
 ### 2.7 Per-message semantics
 
-**JoinAsPlayerRequest** (`ownerId` must be 0). Server checks, in order: already joined → `AlreadyJoined`; kicked from this room by its master less than `KICK_BAN_MS` ago → `Kicked`; `!isOpen` → `RoomClosed`; `players >= maxPlayers` → `RoomFull`. On success: id = next counter (from 1), first player becomes master client, `JoinAsPlayerResponse` to the joiner with the room's current `props` / `publicProps` / flags / master id, `PlayerJoinedEvent` to everyone else, lobby `RoomModifiedEvent`. On failure `JoinAsPlayerResponse` has `ownerId = 0` and still carries the room state.
+**JoinAsPlayerRequest** (`ownerId` must be 0). Server checks, in order: already joined → `AlreadyJoined`; kicked from this room by its master less than `KICK_BAN_MS` ago → `Kicked`; `!isOpen` → `RoomClosed`; `players >= maxPlayers` → `RoomFull`. On success: id = next counter (from 1), first player becomes master client, `JoinAsPlayerResponse` to the joiner with the room's current `props` / `publicProps` / flags / master id, `PlayerJoinedEvent` to everyone else, lobby `RoomModifiedEvent`. On failure `JoinAsPlayerResponse` has `ownerId = 0` and still carries the room state. Servers 0.6.0+ append the trailer on success only: the features of the node hosting the room, the resume credential (only when the request set `JoinFlags.Resume` and the node has `resume`; otherwise "") and the window in ms. Older SDKs ignore the trailing bytes; older servers ignore the trailing `joinFlags`.
 
 **UpdateMyProps** — delta merged into the sender's props; `PlayerPropsUpdatedEvent(ownerId = sender, delta)` to everyone else. No echo.
 
@@ -314,7 +331,7 @@ Frame rate: when the server sets `MAX_FRAMES_PER_SEC`, frames beyond it within o
 
 **KickPlayer** — master client only (`NotMasterClient`, socket kept); unknown target → `UnknownPlayer`; the master itself → `InvalidTarget` (send `LeaveRequest`). The target gets `KickedEvent(ownerId = master, reason, rejoinBlockedSeconds)` and its socket is closed with **4009** `kicked by host`; the close path does the leave (`PlayerLeftEvent` to everyone else). For `KICK_BAN_MS` (default 10 min; 0 = no block) the room answers that client's `JoinAsPlayerRequest` with status `Kicked`; it may still open a socket and watch as a viewer. The ban matches the token identity (`sub`, cloud tokens) when the kicked player had one; otherwise it matches the **client address** (`X-Forwarded-For` first hop behind a proxy), so other players behind the same NAT (same Wi-Fi, carrier NAT) are refused for the same time, and a client on a new address (mobile data vs Wi-Fi) is not. Bans live in the room and end with it. Older servers answer `ErrorEvent(InvalidMessage)`.
 
-**SetMasterClient** — master client only (`NotMasterClient`); unknown player → `UnknownPlayer`; already the master → ignored. Otherwise the target becomes master client and **everyone, sender included,** gets `MasterClientChangedEvent(ownerId = new master)`. Scene views follow the master as usual. Older servers answer `ErrorEvent(InvalidMessage)`.
+**SetMasterClient** — master client only (`NotMasterClient`); unknown player → `UnknownPlayer`; a held seat (§2.14) → `InvalidTarget` ("Player N is reconnecting"); already the master → ignored. Otherwise the target becomes master client and **everyone, sender included,** gets `MasterClientChangedEvent(ownerId = new master)`. Scene views follow the master as usual. Older servers answer `ErrorEvent(InvalidMessage)`.
 
 **VoiceGrantRequest** — joined players only (viewers get `NotJoined`; the header `ownerId` must be the sender's id). The server answers the sender with `VoiceGrantResponse`: status `Ok` and a signed grant when it has a voice-grant key (`VOICE_GRANT_PRIVATE_KEY`, a dedicated Ed25519 key pair), else `Unavailable` with an empty grant. Older servers answer `ErrorEvent(InvalidMessage, "Unknown message type 10")` and keep the socket, so clients treat that, `Unavailable` and a ~3 s timeout the same way: no grant. The grant is `vg1.` + base64url(JSON claims) + `.` + base64url(Ed25519 signature over everything before the last dot); claims `{v:1, pid, rid, nid, pl, nm, idn?, exp, jti}` with `pl`/`nm` the node-assigned player id and name, valid 30 s. Clients treat it as opaque and hand it to the voice service (SyncVerse Cloud: `POST /api/voice/token {appId, grant}`), which checks the signature, the expiry, single use of `jti` and that the player is still in the room. Request a new grant for every new token that is not a session renewal; never cache one.
 
@@ -450,13 +467,65 @@ Opt-in, additive, protocol stays 2. A client that never sends `DatagramBindReque
 
 Clients upgrade in the background after joining and keep the WebSocket for everything until the channel is up. When both bits are set, prefer WebRTC where WebTransport is missing and fall back to the other transport (with a new bind: the token is single use) when the first one fails. The bind round trip and the transport handshake have separate budgets: a WebTransport session is up in about one RTT after the bind, but a WebRTC channel (ICE + DTLS + SCTP) takes about 1.5 s at 70 ms RTT, so give it about 4 s. Datagrams can be reordered and duplicated: receivers keep the newest state by their own sequence/time stamp (e.g. `SyncTransformAdvanced.senderTimeMs`).
 
+### 2.14 Seat hold and resume (feature `resume`, server 0.6.0)
+
+A player who joined with `JoinFlags.Resume` gets a **resume credential** in the join response trailer. When that player's socket closes without `LeaveRequest` (1006, proxy timeout, network change; not 1000/1005, 4001, 4002, 4009, not a room destroy) the server **holds the seat** for `RESUME_WINDOW_MS` (default 5000, max 60000):
+
+* Everyone else gets `PlayerConnectionEvent(ownerId = player, Suspended)`. No `PlayerLeftEvent`, no master change, no ownership change, no buffered-log pruning, tokens stay with the holder. The held player still counts toward `players` and keeps its CCU slot.
+* Frames for the held player are not queued: unbuffered RPCs targeted at it and state frames sent during the gap are lost (the snapshot below catches up state and buffered entries).
+* A held master stays master: master-only actions by others still get `NotMasterClient`. Use `SetMasterClient` before a planned handover, not during a hold (a held target → `InvalidTarget`).
+* When the window ends the normal leave path runs (§3) with cause `resume_expired`, plus `TokenEvent(HolderGone)` for tokens it held.
+
+**Resuming.** Open `<RoomInfo.server>?resume=1` (no ticket) and send `ResumeRequest(ownerId = your old id, credential)` as the first frame (a `PingRequest` before it is allowed). The server answers `ResumeResponse`:
+
+* `Ok`: your id, the current master, options, full room props and public props, a **new** credential and the window. Then, exactly like a late join (§2.3): `PlayerJoinedEvent` for every other player, the buffered log, the last state frame of each view, `TokenEvent(State)` per token, and finally `PlayerConnectionEvent(ownerId = you, Resumed)` (also broadcast to everyone else). That last frame marks the end of your snapshot. Reconcile against what you had: players missing from the snapshot left; `Instantiate` for views you already have only refreshes the owner; skip buffered RPCs for views you already have.
+* `NotFound` (no seat with that id, or the window ended), `Denied` (wrong, used or oversized credential) or `Unavailable`: the socket is then closed with **4010**. Join again normally.
+
+Resuming while the old socket still looks open (half-open TCP) is allowed: the old socket is closed with **4011** and the others see only `Resumed`. A `ResumeRequest` on a normal socket gets `ResumeResponse(Denied)` (`Unavailable` when resume is off) and the socket stays.
+
+**Credential.** 32 random bytes from the OS CSPRNG, base64url (43 chars). Issued only to the joining socket inside its binary `JoinAsPlayerResponse` (and later inside `ResumeResponse`), never broadcast, never in a URL, never logged. The server keeps only its SHA-256 and compares in constant time. It is **single use**: every successful resume rotates it, so a captured old credential is dead. It dies with the seat. One attempt per socket (a failure closes it with 4010), and each attempt costs an upgrade through the normal connection rate limit. Another player cannot steal a seat: it would need the victim's credential, which only ever went to the victim's socket; its own credential matches only its own seat.
+
+### 2.15 Server-held tokens (feature `token`, server 0.6.0)
+
+A token is a small server-judged "hot potato": who holds it, until when. The server is the only judge of passes and expiry, so a slow master or a dropped holder cannot decide the outcome late. Up to `MAX_TOKENS_PER_ROOM` (default 16) per room; ids are game-defined u16.
+
+Times are the server clock of `PongResponse.serverTime` (u32 ms, wraps; compare with signed 32-bit differences). Estimate it as `serverTime + rtt/2` from your last pong.
+
+**TokenSet** (master only, else `Rejected(NotMaster)`): creates or replaces token `tokenId`.
+
+* `holderId`: a player id in the room (held seats count), `0xFFFF` = whoever is master client (bots run by the master; `holderKey` names the bot), or `0` = remove the token (`Removed`; `UnknownToken` if absent). Unknown player → `UnknownTarget`.
+* `holderKey`: game-defined sub-holder, compared exactly by `TokenPass.fromKey`.
+* `deadline`: server ms when it explodes, 0 = disarmed (held, no deadline). A deadline not in the future → `BadRequest`. New id beyond the cap → `TooManyTokens`.
+* `catchGraceMs`, `maxExtendMs`: catch grace (below). Every `TokenSet` resets the extension budget.
+* Accepted → `TokenEvent(Set, ownerId = master)` to everyone.
+
+**TokenPass**: judged on arrival, in this order: `UnknownToken`; not armed → `NotArmed` (or `Expired` once it has fired); `now >= deadline` → `Expired`; the sender is not the holder (`0xFFFF`: the sender must be the master) → `NotHolder`; `fromKey != holderKey` → `WrongKey`; `toPlayerId` 0 or not in the room (`0xFFFF` allowed) → `UnknownTarget`. Accepted → `TokenEvent(Pass, ownerId = sender, fromId = previous effective holder, fromKey = previous key, holderId = toPlayerId, holderKey = toKey)` to everyone. **Catch grace**: when `deadline − now < catchGraceMs`, the deadline moves out by `min(catchGraceMs − (deadline − now), maxExtendMs − alreadyExtended)`, so a late catch gets a short window to react, capped at `maxExtendMs` in total per arm. The new `deadline` is in the event.
+
+**Rejections** go to the sender only: `TokenEvent(Rejected, reason, ownerId = sender, fromId = sender, fromKey = the key it sent)` with the token's current holder and deadline.
+
+**Expiry**: one timer per room. At the deadline everyone gets `TokenEvent(Expired, ownerId 0, fromId = the effective holder at that moment, fromKey = its key)`, exactly once per arm; the token stays with the holder, disarmed (`deadline` 0) until the next `TokenSet`. A held (dropped) holder still holds: nobody can pass on its behalf, and expiry names it.
+
+**HolderGone**: when the holder leaves for good (leave, kick, or the resume window ending), or a `0xFFFF` token's room has no master left: `TokenEvent(HolderGone, ownerId 0, fromId = the leaver, fromKey)` to everyone; holder becomes 0 and the token disarmed.
+
+**State**: late joiners and resumers get `TokenEvent(State)` per token (§2.3).
+
+`TokenEvent.serverTime` is when the server judged the event; `deadline` is after the event (0 = disarmed).
+
+### 2.16 Server-measured RTT (feature `rtt`, server 0.6.0)
+
+The rooms server pings every joined socket at the WebSocket level each `RTT_PING_MS` and smooths the pong time per connection (`srtt = 0.8·srtt + 0.2·sample`). Each `RTT_BROADCAST_MS` (default 2 s) it sends `PlayerRttEvent` with every connected player's RTT (server-measured; falling back to the client-reported `lastRttMs` when no pong was measured) to the sockets that joined with `JoinFlags.Rtt`. Held players are omitted. Values are ms, clamped to 65535.
+
+### 2.17 Room event log (server 0.6.0, operator side)
+
+With `ROOM_EVENT_LOG_DIR` set, the server appends one JSON line per event to `<dir>/<roomId>.jsonl` (`t` = server ms on the same clock as `serverTime`, `ts` = ISO wall clock, `room`, `ev`, fields). Events: `room_created`, `room_destroyed`, `join` (name cut to 32 chars, flags), `join_refused`, `close` (code), `hold`, `resume` (`gapMs`), `resume_failed`, `leave` (cause: `leave`, `close_<code>`, `resume_expired`, `kicked`), `master` (from, to, cause), `kick`, `token_set`, `token_pass` (`leftMs`, `extendedMs`), `token_rejected` (reason), `token_expired`, `token_holder_gone`, `token_removed`, `rtt` (per player, about every 5 s), `log_truncated`. Never: IPs, tickets, credentials, payload bytes. Each file stops at `ROOM_EVENT_LOG_MAX_BYTES` (default 4 MiB) with one `log_truncated` line. Retention is the operator's job (e.g. a daily `find <dir> -name '*.jsonl' -mtime +7 -delete`). Read with `npm run room-log -- <roomId>`. Not visible to clients.
+
 ## 3. Identity, ownership, lifecycle
 
 **Player ids**: u16, per room, from 1, never reused during the room's life. 0 = no player.
 
 **Master client**: the first player to join. When they leave (including eviction 4008 and kicks), the next player in join order becomes master and everyone gets `MasterClientChangedEvent`. The master can hand the role to anyone with `SetMasterClient`. Master privileges: set room props / public props / options, transfer or destroy any view, own all scene views.
 
-**Leaving** (explicit or socket close), server side, in order: remove the player; delete the views they **currently own** and the log entries they **sent**; elect a new master if needed; `PlayerLeftEvent` to everyone; `MasterClientChangedEvent` if it changed; lobby `RoomModifiedEvent`. A view they transferred away survives. The Unity client destroys local objects owned by the leaver.
+**Leaving** (explicit or socket close; for a player who joined with `JoinFlags.Resume`, a drop first holds the seat for the resume window, §2.14, and this runs only when the window ends), server side, in order: remove the player; delete the views they **currently own** and the log entries they **sent**; elect a new master if needed; `PlayerLeftEvent` to everyone; `MasterClientChangedEvent` if it changed; `TokenEvent(HolderGone)` for tokens it held; lobby `RoomModifiedEvent`. A view they transferred away survives. The Unity client destroys local objects owned by the leaver.
 
 **Room lifecycle**: created by the master server → joinable and in the lobby immediately (self-host: exists on the rooms server at once; cloud: the node instantiates it on the first ticketed connect, and a room nobody connects to within 30 s is removed with `RoomDestroyedEvent`, matching the empty-room timer). Empty-room timer (`EMPTY_ROOM_TTL_MS`, default 30 s) is armed on creation and re-armed whenever the last player leaves; joining disarms it. When it fires with zero players the room is destroyed: remaining sockets are closed with `4000`, the master server drops it and the lobby gets `RoomDestroyedEvent`.
 
@@ -476,6 +545,9 @@ Clients upgrade in the background after joining and keep the WebSocket for every
 10. Idle eviction only sees the socket. A client whose game loop stops but whose socket stays open stops pinging and is closed after `ROOM_IDLE_EVICT_MS`: a frozen or discarded browser tab, a closed laptop lid, and also a **hidden tab** where pings stop (the JS SDK pauses pings while `document.hidden`; Unity WebGL stops its loop when the browser stops `requestAnimationFrame`). Games that must survive a tab switch should reconnect and rejoin when the page becomes visible again (4008 is the cue), or keep pinging from a timer that runs while hidden.
 11. The kick ban without a token identity is by address (§2.7): it can refuse innocent players on the same network and does not stop a player who changes network.
 12. With the datagram side channel (§2.13) `Unreliable` frames from one sender can arrive out of order, and the server's cached last state per view (replayed to late joiners) is the last frame **received**, which may be a reordered older one until the next frame arrives.
+13. During a seat hold (§2.14) the held player misses unbuffered RPCs and state; the snapshot on resume restores state, buffered entries and tokens but not one-shot RPCs. A held master stays master for up to `RESUME_WINDOW_MS`, so master-driven logic pauses during the hold; hand over with `SetMasterClient` if that matters.
+14. A resume opens a new socket: the SDK must not reuse a socket that might still be half-open. The old one gets 4011.
+15. Token deadlines are on the server clock. A client that shows a countdown must convert with its pong estimate; the outcome is always the server's `TokenEvent`, never the local countdown.
 
 ---
 

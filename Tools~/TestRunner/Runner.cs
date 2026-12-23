@@ -47,6 +47,9 @@ static class Runner {
                         failed++;
                         var inner = ex.InnerException ?? ex;
                         Console.WriteLine ($"  FAIL  {label}\n        {inner.GetType ().Name}: {inner.Message.Replace ("\n", "\n        ")}");
+                        // Anything but a failed assertion: where it came from (engine calls show up here).
+                        if (!inner.GetType ().Name.EndsWith ("AssertionException") && inner.StackTrace != null)
+                            foreach (var line in inner.StackTrace.Split ('\n').Take (8)) Console.WriteLine ("        " + line.Trim ());
                     }
                 }
             }

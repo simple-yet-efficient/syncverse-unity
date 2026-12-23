@@ -45,7 +45,11 @@ namespace SyncVerse {
             var type = (RoomMessageType) s.ReadUInt16 ();
             ushort ownerId = s.ReadUInt16 ();
             switch (type) {
-                case RoomMessageType.JoinAsPlayerRequest: return new JoinAsPlayerRequest (s.ReadString (), StringDictionary.Read (s));
+                case RoomMessageType.JoinAsPlayerRequest: {
+                    string name = s.ReadString ();
+                    var props = StringDictionary.Read (s);
+                    return new JoinAsPlayerRequest (name, props, s.Remaining >= 1 ? (JoinFlags) s.ReadByte () : JoinFlags.None);
+                }
                 case RoomMessageType.UpdateMyProps:
                 case RoomMessageType.SetRoomProps:
                 case RoomMessageType.SetRoomPublicProps: return new PropsRequest (type, ownerId, StringDictionary.Read (s));
@@ -66,8 +70,26 @@ namespace SyncVerse {
                 case RoomMessageType.DatagramBindResponse:
                     return new DatagramBindResponse (ownerId, s.ReadUInt32 (), (DatagramBindStatus) s.ReadByte (), s.ReadString (), s.ReadString (), s.ReadUInt16 (), s.ReadString (), (DatagramTransport) s.ReadByte ());
 
-                case RoomMessageType.JoinAsPlayerResponse:
-                    return new JoinAsPlayerResponse (ownerId, (JoinAsPlayerResponseStatus) s.ReadUInt16 (), s.ReadUInt16 (), s.ReadBool (), s.ReadBool (), StringDictionary.Read (s), StringDictionary.Read (s));
+                case RoomMessageType.JoinAsPlayerResponse: {
+                    var r = new JoinAsPlayerResponse (ownerId, (JoinAsPlayerResponseStatus) s.ReadUInt16 (), s.ReadUInt16 (), s.ReadBool (), s.ReadBool (), StringDictionary.Read (s), StringDictionary.Read (s));
+                    if (s.Remaining >= 1) r.Extra = JoinExtra.Read (s);
+                    return r;
+                }
+                case RoomMessageType.ResumeRequest: return new ResumeRequest (ownerId, s.ReadString ());
+                case RoomMessageType.ResumeResponse:
+                    return new ResumeResponse (ownerId, (ResumeStatus) s.ReadByte (), s.ReadUInt16 (), s.ReadBool (), s.ReadBool (), StringDictionary.Read (s), StringDictionary.Read (s), s.ReadString (), s.ReadUInt16 ());
+                case RoomMessageType.TokenSet:
+                    return new TokenSetRequest (ownerId, s.ReadUInt16 (), s.ReadUInt16 (), s.ReadString (), s.ReadUInt32 (), s.ReadUInt16 (), s.ReadUInt16 ());
+                case RoomMessageType.TokenPass: return new TokenPassRequest (ownerId, s.ReadUInt16 (), s.ReadString (), s.ReadUInt16 (), s.ReadString ());
+                case RoomMessageType.PlayerConnectionEvent: return new PlayerConnectionEvent (ownerId, (PlayerConnectionState) s.ReadByte ());
+                case RoomMessageType.TokenEvent:
+                    return new TokenEvent (ownerId, (TokenEventKind) s.ReadByte (), (TokenRejectReason) s.ReadByte (), s.ReadUInt16 (), s.ReadUInt16 (), s.ReadString (), s.ReadUInt16 (), s.ReadString (), s.ReadUInt32 (), s.ReadUInt32 ());
+                case RoomMessageType.PlayerRttEvent: {
+                    int n = s.ReadByte ();
+                    var list = new PlayerRtt[n];
+                    for (int i = 0; i < n; i++) list[i] = new PlayerRtt (s.ReadUInt16 (), s.ReadUInt16 ());
+                    return new PlayerRttEvent (list);
+                }
                 case RoomMessageType.PlayerJoinedEvent: return new PlayerJoinedEvent (ownerId, s.ReadString (), StringDictionary.Read (s));
                 case RoomMessageType.PlayerPropsUpdatedEvent:
                 case RoomMessageType.RoomPropsUpdatedEvent:
@@ -107,12 +129,20 @@ namespace SyncVerse {
     public sealed class JoinAsPlayerRequest : RoomMessage {
         public readonly string Name;
         public readonly StringDictionary Props;
-        public JoinAsPlayerRequest (string name, StringDictionary props) : base (RoomMessageType.JoinAsPlayerRequest, 0) { Name = name; Props = props; }
+        /// <summary>Trailing flags (server 0.6.0). None = the byte was absent.</summary>
+        public readonly JoinFlags Flags;
+        public JoinAsPlayerRequest (string name, StringDictionary props, JoinFlags flags = JoinFlags.None) : base (RoomMessageType.JoinAsPlayerRequest, 0) { Name = name; Props = props; Flags = flags; }
 
         public static ArraySegment<byte> Encode (string name, StringDictionary props) {
+            return Encode (name, props, JoinFlags.None);
+        }
+
+        /// <param name="flags">None: the byte is not written (the pre-0.6.0 frame).</param>
+        public static ArraySegment<byte> Encode (string name, StringDictionary props, JoinFlags flags) {
             var s = BeginWrite (RoomMessageType.JoinAsPlayerRequest, 0);
             s.Write (name ?? string.Empty);
             StringDictionary.Write (s, props);
+            if (flags != JoinFlags.None) s.Write ((byte) flags);
             return s.ToArraySegment ();
         }
     }
@@ -310,7 +340,93 @@ namespace SyncVerse {
         }
     }
 
+    /// <summary>First frame on a <c>?resume=1</c> socket (CONTRACT §2.14). OwnerId = the held player's id.</summary>
+    public sealed class ResumeRequest : RoomMessage {
+        public readonly string Credential;
+        public ResumeRequest (ushort ownerId, string credential) : base (RoomMessageType.ResumeRequest, ownerId) { Credential = credential; }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, string credential) {
+            var s = BeginWrite (RoomMessageType.ResumeRequest, ownerId);
+            s.Write (credential ?? string.Empty);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>Master client only. HolderId 0 removes the token, <see cref="TokenEvent.HolderMaster"/> = whoever is master. Deadline 0 = disarmed.</summary>
+    public sealed class TokenSetRequest : RoomMessage {
+        public readonly ushort TokenId;
+        public readonly ushort HolderId;
+        public readonly string HolderKey;
+        public readonly uint Deadline;
+        public readonly ushort CatchGraceMs;
+        public readonly ushort MaxExtendMs;
+        public TokenSetRequest (ushort ownerId, ushort tokenId, ushort holderId, string holderKey, uint deadline, ushort catchGraceMs, ushort maxExtendMs) : base (RoomMessageType.TokenSet, ownerId) {
+            TokenId = tokenId; HolderId = holderId; HolderKey = holderKey; Deadline = deadline; CatchGraceMs = catchGraceMs; MaxExtendMs = maxExtendMs;
+        }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, ushort tokenId, ushort holderId, string holderKey, uint deadline, ushort catchGraceMs, ushort maxExtendMs) {
+            var s = BeginWrite (RoomMessageType.TokenSet, ownerId);
+            s.Write (tokenId);
+            s.Write (holderId);
+            s.Write (holderKey ?? string.Empty);
+            s.Write (deadline);
+            s.Write (catchGraceMs);
+            s.Write (maxExtendMs);
+            return s.ToArraySegment ();
+        }
+    }
+
+    public sealed class TokenPassRequest : RoomMessage {
+        public readonly ushort TokenId;
+        public readonly string FromKey;
+        public readonly ushort ToPlayerId;
+        public readonly string ToKey;
+        public TokenPassRequest (ushort ownerId, ushort tokenId, string fromKey, ushort toPlayerId, string toKey) : base (RoomMessageType.TokenPass, ownerId) {
+            TokenId = tokenId; FromKey = fromKey; ToPlayerId = toPlayerId; ToKey = toKey;
+        }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, ushort tokenId, string fromKey, ushort toPlayerId, string toKey) {
+            var s = BeginWrite (RoomMessageType.TokenPass, ownerId);
+            s.Write (tokenId);
+            s.Write (fromKey ?? string.Empty);
+            s.Write (toPlayerId);
+            s.Write (toKey ?? string.Empty);
+            return s.ToArraySegment ();
+        }
+    }
+
     // ---- server → client ---------------------------------------------------------
+
+    /// <summary>Trailer of a successful <see cref="JoinAsPlayerResponse"/> from servers 0.6.0+.</summary>
+    public sealed class JoinExtra {
+        /// <summary>Features of the node hosting the room.</summary>
+        public readonly string[] Features;
+        /// <summary>"" unless you joined with <see cref="JoinFlags.Resume"/> and the node has "resume". Keep it private.</summary>
+        public readonly string ResumeCredential;
+        public readonly ushort ResumeWindowMs;
+
+        public JoinExtra (string[] features, string resumeCredential, ushort resumeWindowMs) {
+            Features = features ?? Array.Empty<string> ();
+            ResumeCredential = resumeCredential ?? string.Empty;
+            ResumeWindowMs = resumeWindowMs;
+        }
+
+        internal static JoinExtra Read (SyncVerseStream s) {
+            int n = s.ReadByte ();
+            var features = new string[n];
+            for (int i = 0; i < n; i++) features[i] = s.ReadString ();
+            return new JoinExtra (features, s.ReadString (), s.ReadUInt16 ());
+        }
+
+        internal void Write (SyncVerseStream s) {
+            int n = Math.Min (Features.Length, 255);
+            s.Write ((byte) n);
+            for (int i = 0; i < n; i++) s.Write (Features[i] ?? string.Empty);
+            s.Write (ResumeCredential);
+            s.Write (ResumeWindowMs);
+        }
+    }
+
 
     public sealed class JoinAsPlayerResponse : RoomMessage {
         public readonly JoinAsPlayerResponseStatus Status;
@@ -321,6 +437,8 @@ namespace SyncVerse {
         public readonly StringDictionary PublicProps;
         /// <summary>Your player id (same as OwnerId). 0 on failure.</summary>
         public ushort PlayerId => OwnerId;
+        /// <summary>Server 0.6.0+ trailer (success only); null from older servers.</summary>
+        public JoinExtra Extra { get; internal set; }
 
         public JoinAsPlayerResponse (ushort ownerId, JoinAsPlayerResponseStatus status, ushort masterClientId, bool isOpen, bool isVisible, StringDictionary props, StringDictionary publicProps)
             : base (RoomMessageType.JoinAsPlayerResponse, ownerId) {
@@ -335,6 +453,126 @@ namespace SyncVerse {
             s.Write (isVisible);
             StringDictionary.Write (s, props);
             StringDictionary.Write (s, publicProps);
+            return s.ToArraySegment ();
+        }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, JoinAsPlayerResponseStatus status, ushort masterClientId, bool isOpen, bool isVisible, StringDictionary props, StringDictionary publicProps, JoinExtra extra) {
+            var s = BeginWrite (RoomMessageType.JoinAsPlayerResponse, ownerId);
+            s.Write ((ushort) status);
+            s.Write (masterClientId);
+            s.Write (isOpen);
+            s.Write (isVisible);
+            StringDictionary.Write (s, props);
+            StringDictionary.Write (s, publicProps);
+            extra?.Write (s);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>Answer to <see cref="ResumeRequest"/>. On Ok the snapshot follows and ends with your own PlayerConnectionEvent(Resumed). Props are full, not deltas.</summary>
+    public sealed class ResumeResponse : RoomMessage {
+        public readonly ResumeStatus Status;
+        public readonly ushort MasterClientId;
+        public readonly bool IsOpen;
+        public readonly bool IsVisible;
+        public readonly StringDictionary Props;
+        public readonly StringDictionary PublicProps;
+        /// <summary>The next credential (single use; "" unless Ok).</summary>
+        public readonly string Credential;
+        public readonly ushort ResumeWindowMs;
+
+        public ResumeResponse (ushort ownerId, ResumeStatus status, ushort masterClientId, bool isOpen, bool isVisible, StringDictionary props, StringDictionary publicProps, string credential, ushort resumeWindowMs)
+            : base (RoomMessageType.ResumeResponse, ownerId) {
+            Status = status; MasterClientId = masterClientId; IsOpen = isOpen; IsVisible = isVisible; Props = props; PublicProps = publicProps; Credential = credential; ResumeWindowMs = resumeWindowMs;
+        }
+
+        public static ArraySegment<byte> Encode (ushort ownerId, ResumeStatus status, ushort masterClientId, bool isOpen, bool isVisible, StringDictionary props, StringDictionary publicProps, string credential, ushort resumeWindowMs) {
+            var s = BeginWrite (RoomMessageType.ResumeResponse, ownerId);
+            s.Write ((byte) status);
+            s.Write (masterClientId);
+            s.Write (isOpen);
+            s.Write (isVisible);
+            StringDictionary.Write (s, props);
+            StringDictionary.Write (s, publicProps);
+            s.Write (credential ?? string.Empty);
+            s.Write (resumeWindowMs);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>OwnerId = the player whose socket dropped (Suspended) or came back (Resumed).</summary>
+    public sealed class PlayerConnectionEvent : RoomMessage {
+        public ushort PlayerId => OwnerId;
+        public readonly PlayerConnectionState State;
+        public PlayerConnectionEvent (ushort playerId, PlayerConnectionState state) : base (RoomMessageType.PlayerConnectionEvent, playerId) { State = state; }
+
+        public static ArraySegment<byte> Encode (ushort playerId, PlayerConnectionState state) {
+            var s = BeginWrite (RoomMessageType.PlayerConnectionEvent, playerId);
+            s.Write ((byte) state);
+            return s.ToArraySegment ();
+        }
+    }
+
+    /// <summary>
+    /// Server-held token event (CONTRACT §2.15). OwnerId = the actor (0 for Expired / HolderGone / State).
+    /// HolderId/HolderKey/Deadline describe the token after the event (Deadline 0 = disarmed); FromId/FromKey the previous
+    /// holder (Pass), the holder at expiry (Expired), the leaver (HolderGone) or the sender (Rejected). ServerTime is the
+    /// server clock of <see cref="PongResponse"/> when the server judged it.
+    /// </summary>
+    public sealed class TokenEvent : RoomMessage {
+        /// <summary>HolderId meaning "whoever is master client" (bots run by the master).</summary>
+        public const ushort HolderMaster = 0xFFFF;
+
+        public readonly TokenEventKind Kind;
+        public readonly TokenRejectReason Reason;
+        public readonly ushort TokenId;
+        public readonly ushort HolderId;
+        public readonly string HolderKey;
+        public readonly ushort FromId;
+        public readonly string FromKey;
+        public readonly uint ServerTime;
+        public readonly uint Deadline;
+        public ushort ActorId => OwnerId;
+
+        public TokenEvent (ushort actorId, TokenEventKind kind, TokenRejectReason reason, ushort tokenId, ushort holderId, string holderKey, ushort fromId, string fromKey, uint serverTime, uint deadline)
+            : base (RoomMessageType.TokenEvent, actorId) {
+            Kind = kind; Reason = reason; TokenId = tokenId; HolderId = holderId; HolderKey = holderKey; FromId = fromId; FromKey = fromKey; ServerTime = serverTime; Deadline = deadline;
+        }
+
+        public static ArraySegment<byte> Encode (ushort actorId, TokenEventKind kind, TokenRejectReason reason, ushort tokenId, ushort holderId, string holderKey, ushort fromId, string fromKey, uint serverTime, uint deadline) {
+            var s = BeginWrite (RoomMessageType.TokenEvent, actorId);
+            s.Write ((byte) kind);
+            s.Write ((byte) reason);
+            s.Write (tokenId);
+            s.Write (holderId);
+            s.Write (holderKey ?? string.Empty);
+            s.Write (fromId);
+            s.Write (fromKey ?? string.Empty);
+            s.Write (serverTime);
+            s.Write (deadline);
+            return s.ToArraySegment ();
+        }
+    }
+
+    public readonly struct PlayerRtt {
+        public readonly ushort PlayerId;
+        public readonly ushort RttMs;
+        public PlayerRtt (ushort playerId, ushort rttMs) { PlayerId = playerId; RttMs = rttMs; }
+    }
+
+    /// <summary>Server-measured RTT of every connected player (feature "rtt").</summary>
+    public sealed class PlayerRttEvent : RoomMessage {
+        public readonly PlayerRtt[] Rtts;
+        public PlayerRttEvent (PlayerRtt[] rtts) : base (RoomMessageType.PlayerRttEvent, 0) { Rtts = rtts ?? Array.Empty<PlayerRtt> (); }
+
+        public static ArraySegment<byte> Encode (PlayerRtt[] rtts) {
+            var s = BeginWrite (RoomMessageType.PlayerRttEvent, 0);
+            int n = rtts == null ? 0 : Math.Min (rtts.Length, 255);
+            s.Write ((byte) n);
+            for (int i = 0; i < n; i++) {
+                s.Write (rtts[i].PlayerId);
+                s.Write (rtts[i].RttMs);
+            }
             return s.ToArraySegment ();
         }
     }

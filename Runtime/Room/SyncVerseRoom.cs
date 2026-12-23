@@ -13,6 +13,21 @@ namespace SyncVerse {
         Joined,
     }
 
+    /// <summary>One server-held token as this client last heard it (CONTRACT §2.15).</summary>
+    public sealed class TokenState {
+        public ushort TokenId { get; internal set; }
+        /// <summary>Player id, <see cref="TokenEvent.HolderMaster"/> (the master client, e.g. a bot it runs), or 0 (nobody).</summary>
+        public ushort HolderId { get; internal set; }
+        public string HolderKey { get; internal set; } = string.Empty;
+        /// <summary>Server ms (see <see cref="SyncVerseRoom.ServerTimeMs"/>) when it explodes; 0 = disarmed.</summary>
+        public uint Deadline { get; internal set; }
+        public bool Armed => Deadline != 0;
+
+        public override string ToString () {
+            return $"token {TokenId}: holder {HolderId}/{HolderKey}{(Armed ? $" until {Deadline}" : " (disarmed)")}";
+        }
+    }
+
     /// <summary>
     /// A live connection to one room. Create it via <see cref="SyncVerseMaster.ConnectToRoom"/>, wait for
     /// <see cref="OnConnected"/>, then <see cref="Join"/>. From then on: players, props, views, RPCs, ownership.
@@ -98,13 +113,86 @@ namespace SyncVerse {
         /// Every client in a room shares it, so timestamps stamped with it can be compared across machines.
         /// Valid once <see cref="HasServerTime"/> is true.
         /// </summary>
-        public uint ServerTimeMs => unchecked (NowMs + serverTimeOffset);
+        public uint ServerTimeMs => unchecked (LocalMs + serverTimeOffset);
         public bool HasServerTime { get; private set; }
+
+        /// <summary>
+        /// The latest server stamp (ms) on anything the server sent us (pongs, token events), 0 before the first. The socket
+        /// is in order, so whatever the server did before this moment has reached us; a deadline the server ran out before
+        /// it has had its event delivered already.
+        /// </summary>
+        public uint ServerTimeHeard { get; private set; }
         uint serverTimeOffset;
+
+        void Heard (uint serverTime) {
+            if (ServerTimeHeard == 0 || (int) unchecked (serverTime - ServerTimeHeard) > 0) ServerTimeHeard = serverTime;
+        }
         int bestRttMs;
 
         /// <summary>Local monotonic clock in ms (u32, wraps).</summary>
         public static uint NowMs => (uint) (Time.realtimeSinceStartupAsDouble * 1000.0);
+
+        // ---- features, resume, tokens, server RTT (server 0.6.0) ----------------------
+
+        /// <summary>
+        /// Features of the server: the master Welcome's list until the join succeeds, then the room node's own list from
+        /// the join response (servers 0.6.0+). Empty for very old servers.
+        /// </summary>
+        public IReadOnlyCollection<string> Features => features;
+        public bool HasFeature (string name) { return name != null && features.Contains (name); }
+        HashSet<string> features = new HashSet<string> ();
+
+        /// <summary>
+        /// When the server offers "resume": ask it to hold our seat on a drop, and reconnect on our own within the window
+        /// (CONTRACT §2.14). The game sees <see cref="OnConnectionLost"/> / <see cref="OnResumed"/> instead of a leave and
+        /// rejoin: same player id, master role, views and tokens. Read when joining.
+        /// </summary>
+        public bool AutoResume = true;
+        /// <summary>When the server offers "rtt": receive the server-measured RTT of every player (<see cref="Player.ServerRtt"/>). Read when joining.</summary>
+        public bool ReceiveServerRtt = true;
+        /// <summary>True between <see cref="OnConnectionLost"/> and <see cref="OnResumed"/> (or the disconnect). <see cref="State"/> stays Joined.</summary>
+        public bool IsResuming { get; private set; }
+        /// <summary>The socket dropped and the SDK is resuming. State frames are dropped, other sends are queued (up to 256).</summary>
+        public event Action OnConnectionLost;
+        /// <summary>Back in the room on a new socket, state reconciled, queued frames sent.</summary>
+        public event Action OnResumed;
+        /// <summary>(player, connected): another player's socket dropped (seat held) or came back.</summary>
+        public event Action<Player, bool> OnPlayerConnectionChanged;
+        /// <summary>Server-held tokens by id. Updated before <see cref="OnTokenEvent"/> fires.</summary>
+        public IReadOnlyDictionary<ushort, TokenState> Tokens => tokens;
+        /// <summary>Every token event, including rejections of your own requests (kind Rejected, to you only).</summary>
+        public event Action<TokenEvent> OnTokenEvent;
+        /// <summary>A <see cref="PlayerRttEvent"/> updated <see cref="Player.ServerRtt"/>.</summary>
+        public event Action OnPlayerRttUpdated;
+
+        public const int MaxQueuedWhileResuming = 256;
+        const float ResumeRetrySeconds = 0.5f;
+        /// <summary>
+        /// How long the resume snapshot may go without a single frame before the SDK closes it itself instead of waiting
+        /// for its own Resumed event. The server sends that event right after the snapshot, so it only takes this long if it
+        /// never comes: without a bound the room would stay <see cref="IsResuming"/> (sends queued) until it drops. A
+        /// snapshot that is still arriving keeps it open, and a fallback close prunes nothing (see ResumeSnapshot).
+        /// </summary>
+        public const float ResumeFinishFallbackSeconds = 2f;
+
+        readonly Dictionary<ushort, TokenState> tokens = new Dictionary<ushort, TokenState> ();
+        string resumeCredential = string.Empty;
+        int resumeWindowMs;
+        bool leaving, kickedOut;
+        float resumeDeadline, nextResumeAttemptAt;
+        ushort resumeMasterId;
+        readonly ResumeSnapshot snapshot = new ResumeSnapshot ();
+        /// <summary>
+        /// Other players we last heard were Suspended, and when (local s). A replayed join in our own resume snapshot does
+        /// not prove they are back: the relay replays every seated player, away or not (council R2 M5). They count as back
+        /// on their own Resumed, on live traffic from them, or once the relay's resume window is over without a leave.
+        /// </summary>
+        readonly Dictionary<ushort, float> suspendedAt = new Dictionary<ushort, float> ();
+        /// <summary>After the relay's resume window, how long a PlayerLeft may still take to reach us (s).</summary>
+        internal const float SuspendedLeaveSlackSeconds = 2f;
+        /// <summary>Views we instantiated while resuming: their Instantiate is still in our queue, so no snapshot has them.</summary>
+        readonly HashSet<uint> spawnedWhileResuming = new HashSet<uint> ();
+        readonly List<byte[]> resumeQueue = new List<byte[]> ();
 
         // ---- voice grants ----------------------------------------------------------
 
@@ -162,30 +250,57 @@ namespace SyncVerse {
 
         // ---- internals -------------------------------------------------------------
 
-        SimpleWebClient client;
+        IRoomSocket client;
+        readonly SocketOpener opener;
+        readonly Func<double> clock;
         ushort nextViewIndex;
         string pendingNickName;
         StringDictionary pendingProps;
 
-        internal SyncVerseRoom (RoomInfo info) {
+        internal SyncVerseRoom (RoomInfo info, IEnumerable<string> serverFeatures = null) : this (info, serverFeatures, null, null) { }
+
+        /// <summary>Test seam: <paramref name="clock"/> (seconds) and <paramref name="openSocket"/> replace Unity's clock and the WebSocket.</summary>
+        internal SyncVerseRoom (RoomInfo info, IEnumerable<string> serverFeatures, Func<double> clock, SocketOpener openSocket) {
             Info = info ?? throw new ArgumentNullException (nameof (info));
+            this.clock = clock;
+            opener = openSocket;
             LocalPlayer = new Player (this, 0, string.Empty, true);
+            if (serverFeatures != null) features = new HashSet<string> (serverFeatures);
             Current = this;
             Connect ();
         }
 
         void Connect () {
             State = RoomState.Connecting;
-            var tcp = new TcpConfig (noDelay: true, sendTimeout: 5000, receiveTimeout: 0);
-            client = SimpleWebClient.Create (Protocol.MaxFrameSize, 500, tcp);
-            client.onConnect += HandleConnect;
-            client.onDisconnect += HandleDisconnect;
-            client.onData += HandleData;
-            client.onError += (ex) => SyncVerseLog.Error ($"Room transport error: {ex.Message}");
-            SyncVerseRunner.Register (client);
             SyncVerseLog.Info ($"Room: connecting to {Info.Server}{(string.IsNullOrEmpty (Info.Ticket) ? "" : " (with ticket)")}");
-            client.Connect (new Uri (Info.ConnectUrl));
+            client = OpenSocket (Info.ConnectUrl, HandleConnect, HandleDisconnect);
         }
+
+        /// <summary>Events of a replaced socket are ignored, so a late close of an old socket cannot tear down a newer one.</summary>
+        IRoomSocket OpenSocket (string url, Action onConnect, Action onDisconnect) {
+            IRoomSocket s = null;
+            s = (opener ?? WebSocketLink.Open) (url,
+                () => { if (s == client) onConnect (); },
+                () => { if (s == client) onDisconnect (); },
+                (data) => { if (s == client) HandleData (data); });
+            return s;
+        }
+
+        /// <summary>Seconds on the local monotonic clock (Unity's unless a test supplies one).</summary>
+        float Now => clock != null ? (float) clock () : EngineNow ();
+        uint LocalMs => clock != null ? (uint) (clock () * 1000.0) : EngineMs ();
+
+        // Engine reads live in their own methods: a method that names an engine call can't even be compiled outside
+        // Unity, so tests with a fake clock must never JIT one.
+        [System.Runtime.CompilerServices.MethodImpl (System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static float EngineNow () => Time.realtimeSinceStartup;
+        [System.Runtime.CompilerServices.MethodImpl (System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static uint EngineMs () => NowMs;
+        [System.Runtime.CompilerServices.MethodImpl (System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void LogException (Exception ex) => Debug.LogException (ex);
+
+        /// <summary>Test seam: one frame of <see cref="SyncVerseRunner.OnTick"/>.</summary>
+        internal void TickForTests () => Tick ();
 
         /// <summary>Asks to become a player. Result arrives as <see cref="OnJoined"/> or <see cref="OnJoinFailed"/>.</summary>
         public void Join (string nickName, StringDictionary props = null) {
@@ -204,29 +319,53 @@ namespace SyncVerse {
 
         void SendJoin () {
             State = RoomState.Joining;
-            Send (JoinAsPlayerRequest.Encode (pendingNickName, pendingProps));
+            leaving = false;
+            kickedOut = false;
+            var flags = JoinFlags.None;
+            if (AutoResume && HasFeature ("resume")) flags |= JoinFlags.Resume;
+            if (ReceiveServerRtt && HasFeature ("rtt")) flags |= JoinFlags.Rtt;
+            Send (JoinAsPlayerRequest.Encode (pendingNickName, pendingProps, flags));
         }
 
         /// <summary>Leaves gracefully. The server closes the socket; <see cref="OnDisconnected"/> follows.</summary>
         public void Leave () {
-            if (State == RoomState.Joined) Send (LeaveRequest.Encode (LocalPlayer.Id));
+            leaving = true;
+            if (State == RoomState.Joined && !IsResuming) Send (LeaveRequest.Encode (LocalPlayer.Id));
             else Disconnect ();
         }
 
         public void Disconnect () {
-            if (client == null) return;
+            switch (DisconnectStep (client != null, IsResuming)) {
+                case DisconnectAction.Nothing:
+                    return;
+                case DisconnectAction.EndResume:
+                    // Between resume attempts there is no socket, but the room is still resuming (sends queued).
+                    GiveUpResume ("disconnected by the app");
+                    return;
+            }
             var c = client;
             client = null;
-            SyncVerseRunner.Unregister (c);
+            c.Release ();
             c.Disconnect ();
             Cleanup ();
         }
 
+        internal enum DisconnectAction { Nothing, EndResume, CloseSocket }
+
+        /// <summary>
+        /// What <see cref="Disconnect"/> does: close the socket if there is one; with none (between resume attempts) end
+        /// the resume, so <see cref="IsResuming"/> clears and no retry follows.
+        /// </summary>
+        internal static DisconnectAction DisconnectStep (bool hasSocket, bool isResuming) =>
+            hasSocket ? DisconnectAction.CloseSocket : isResuming ? DisconnectAction.EndResume : DisconnectAction.Nothing;
+
         void HandleConnect () {
             State = RoomState.Connected;
             SyncVerseLog.Info ("Room: connected");
-            SyncVerseRunner.OnTick -= Tick;
-            SyncVerseRunner.OnTick += Tick;
+            if (opener == null) { // a test drives Tick itself (TickForTests); the runner is an engine object
+                SyncVerseRunner.OnTick -= Tick;
+                SyncVerseRunner.OnTick += Tick;
+            }
             nextPingAt = 0f;
             pingInFlight = false;
             // Scene views must be known before buffered RPCs replay.
@@ -238,10 +377,176 @@ namespace SyncVerse {
 
         void HandleDisconnect () {
             bool neverOpened = State == RoomState.Connecting;
-            if (client != null) SyncVerseRunner.Unregister (client);
+            if (client != null) client.Release ();
             client = null;
+            if (State == RoomState.Joined && CanResume ()) {
+                BeginResume ();
+                return;
+            }
             Cleanup ();
             if (neverOpened) ExplainFailure (Info.ConnectUrl);
+        }
+
+        // ---- resume (CONTRACT §2.14) -----------------------------------------------
+
+        bool CanResume () {
+            return AutoResume && !leaving && !kickedOut && resumeWindowMs > 0 && !string.IsNullOrEmpty (resumeCredential) && HasFeature ("resume");
+        }
+
+        void BeginResume () {
+            IsResuming = true;
+            snapshot.Reset ();
+            resumeDeadline = Now + resumeWindowMs / 1000f;
+            nextResumeAttemptAt = 0f;
+            pingInFlight = false;
+            StopDatagrams ();
+            SyncVerseLog.Warning ($"Room: connection lost, resuming (window {resumeWindowMs} ms)");
+            OnConnectionLost?.Invoke ();
+            TryResume ();
+        }
+
+        void TickResume () {
+            if (client != null) {
+                // An attempt is in flight. One that never gets anywhere must not keep us here forever.
+                if (!snapshot.Open && Now >= resumeDeadline + 2f) GiveUpResume ("no answer");
+                else if (snapshot.FallbackDue (Now)) {
+                    string why = snapshot.IdleOverdue (Now)
+                        ? $"idle for {ResumeFinishFallbackSeconds:0.#} s"
+                        : $"open for {ResumeSnapshot.MaxOpenSeconds:0.#} s with live traffic";
+                    SyncVerseLog.Warning ($"Room: resume snapshot {why} and no Resumed event; finishing the resume without pruning");
+                    snapshot.CloseByFallback (Now);
+                    FinishResume (false);
+                }
+                return;
+            }
+            if (Now >= resumeDeadline) {
+                GiveUpResume ("window ended");
+                return;
+            }
+            if (Now >= nextResumeAttemptAt) TryResume ();
+        }
+
+        void TryResume () {
+            if (!IsResuming || client != null) return;
+            nextResumeAttemptAt = Now + ResumeRetrySeconds;
+            string sep = Info.Server.Contains ("?") ? "&" : "?";
+            // No ticket: it has expired by now. The credential goes inside the first frame, never in the URL.
+            client = OpenSocket (Info.Server + sep + "resume=1", HandleResumeConnect, HandleResumeDisconnect);
+        }
+
+        void HandleResumeConnect () {
+            client.Send (ResumeRequest.Encode (LocalPlayer.Id, resumeCredential));
+        }
+
+        void HandleResumeDisconnect () {
+            if (client != null) client.Release ();
+            client = null;
+            if (!IsResuming) {
+                // A resumed socket that drops later: same rules as the first one.
+                if (State == RoomState.Joined && CanResume ()) BeginResume ();
+                else Cleanup ();
+                return;
+            }
+            // The attempt failed before the snapshot finished (refused upgrade, network still down): retry in the window.
+            snapshot.Reset ();
+            if (Now >= resumeDeadline) GiveUpResume ("window ended");
+        }
+
+        void GiveUpResume (string why) {
+            SyncVerseLog.Warning ($"Room: resume failed ({why})");
+            IsResuming = false;
+            resumeQueue.Clear ();
+            if (client != null) {
+                var c = client;
+                client = null;
+                c.Release ();
+                c.Disconnect ();
+            }
+            Cleanup ();
+        }
+
+        void HandleResumeResponse (ResumeResponse res) {
+            if (!IsResuming) return;
+            if (res.Status != ResumeStatus.Ok) {
+                GiveUpResume (res.Status.ToString ());
+                return;
+            }
+            resumeCredential = res.Credential ?? string.Empty;
+            resumeWindowMs = res.ResumeWindowMs;
+            resumeMasterId = res.MasterClientId;
+            snapshot.Begin (Now, ViewsKnownToServer ());
+            // The server's window restarts if this socket drops too.
+            resumeDeadline = Now + resumeWindowMs / 1000f;
+            ReplaceProps (Props, res.Props, OnRoomPropsChanged);
+            ReplaceProps (PublicProps, res.PublicProps, OnRoomPublicPropsChanged);
+            if (IsOpen != res.IsOpen || IsVisible != res.IsVisible) {
+                IsOpen = res.IsOpen;
+                IsVisible = res.IsVisible;
+                OnRoomOptionsChanged?.Invoke ();
+            }
+        }
+
+        List<uint> ViewsKnownToServer () {
+            var ids = new List<uint> ();
+            foreach (var id in views.Keys) if (!spawnedWhileResuming.Contains (id)) ids.Add (id);
+            return ids;
+        }
+
+        /// <summary>Sets <paramref name="target"/> to <paramref name="full"/> and reports the difference as a delta ("" = deleted).</summary>
+        static void ReplaceProps (StringDictionary target, StringDictionary full, Action<StringDictionary> changed) {
+            var delta = new StringDictionary ();
+            foreach (var pair in full) if (!target.TryGetValue (pair.Key, out var old) || old != pair.Value) delta[pair.Key] = pair.Value;
+            foreach (var pair in target) if (!full.ContainsKey (pair.Key)) delta[pair.Key] = string.Empty;
+            if (delta.Count == 0) return;
+            target.Merge (delta);
+            changed?.Invoke (delta);
+        }
+
+        /// <summary>
+        /// Closes the snapshot and flushes the queue. <paramref name="complete"/> (our own Resumed event closed it): also drop
+        /// the players, views and tokens the snapshot no longer has. A fallback close prunes nothing yet, since parts of the
+        /// snapshot may still be on their way: <see cref="Reconcile"/> does it later, on our late Resumed or when the
+        /// trailing window ends.
+        /// </summary>
+        void FinishResume (bool complete) {
+            if (complete) Prune ();
+            // A MasterClientChanged after the ResumeResponse is newer than the response's master; never roll it back.
+            if (!snapshot.MasterChangedLive && (MasterClient == null || MasterClient.Id != resumeMasterId)) HandleMasterChanged (resumeMasterId);
+            IsResuming = false;
+            spawnedWhileResuming.Clear ();
+            var queued = new List<byte[]> (resumeQueue);
+            resumeQueue.Clear ();
+            foreach (var frame in queued) client?.Send (new ArraySegment<byte> (frame));
+            SyncVerseLog.Info ($"Room: resumed as {LocalPlayer}, {queued.Count} queued frame(s) sent");
+            OnResumed?.Invoke ();
+            if (IsJoined && !IsResuming) StartDatagrams ();
+        }
+
+        /// <summary>Drops the players, views and tokens a complete snapshot (plus what came live since) no longer has.</summary>
+        void Prune () {
+            foreach (var id in snapshot.PlayersToPrune (players.Keys, LocalPlayer.Id)) {
+                var player = GetPlayer (id);
+                if (player != null && player != LocalPlayer) RemovePlayer (player);
+            }
+            foreach (var id in snapshot.ViewsToPrune ()) {
+                if (!views.TryGetValue (id, out var view) || view == null || view.IsSceneView) continue;
+                views.Remove (id);
+                DestroyLocally (view);
+            }
+            foreach (var id in snapshot.TokensToPrune (tokens.Keys)) {
+                // Removed while we were away; the snapshot has no State for it.
+                tokens.Remove (id);
+                OnTokenEvent?.Invoke (new TokenEvent (0, TokenEventKind.Removed, TokenRejectReason.None, id, 0, string.Empty, 0, string.Empty, ServerTimeMs, 0));
+            }
+        }
+
+        /// <summary>
+        /// The deferred reconcile after a fallback close: the snapshot is complete by now (our late Resumed proves it, or
+        /// the trailing window passed with the socket up), and every frame since went through the same bookkeeping.
+        /// </summary>
+        void Reconcile (string why) {
+            SyncVerseLog.Warning ($"Room: reconciling the resume snapshot ({why})");
+            Prune ();
         }
 
         /// <summary>
@@ -263,10 +568,19 @@ namespace SyncVerse {
         void Cleanup () {
             bool wasConnected = State != RoomState.Disconnected;
             State = RoomState.Disconnected;
-            SyncVerseRunner.OnTick -= Tick;
+            IsResuming = false;
+            snapshot.Reset ();
+            resumeQueue.Clear ();
+            resumeCredential = string.Empty;
+            resumeWindowMs = 0;
+            tokens.Clear ();
+            suspendedAt.Clear ();
+            spawnedWhileResuming.Clear ();
+            if (opener == null) SyncVerseRunner.OnTick -= Tick;
             StopDatagrams ();
             Ping = -1;
             HasServerTime = false;
+            ServerTimeHeard = 0;
             LastRoundTrip = -1;
             pingInFlight = false;
             FailVoiceGrants ();
@@ -289,6 +603,10 @@ namespace SyncVerse {
         }
 
         void Send (ArraySegment<byte> frame) {
+            if (IsResuming) {
+                QueueWhileResuming (frame);
+                return;
+            }
             if (client == null) {
                 SyncVerseLog.Warning ("Room: not connected, frame dropped");
                 return;
@@ -296,26 +614,85 @@ namespace SyncVerse {
             client.Send (frame);
         }
 
+        void QueueWhileResuming (ArraySegment<byte> frame) {
+            if (frame.Count < RoomMessage.HeaderSize) return;
+            var type = (RoomMessageType) (frame.Array[frame.Offset] | frame.Array[frame.Offset + 1] << 8);
+            // State is superseded by the next send anyway; pings would only measure the outage.
+            if (type == RoomMessageType.Unreliable || type == RoomMessageType.Reliable || type == RoomMessageType.PingRequest) return;
+            if (resumeQueue.Count >= MaxQueuedWhileResuming) {
+                SyncVerseLog.Warning ("Room: resume queue full, frame dropped");
+                return;
+            }
+            var copy = new byte[frame.Count];
+            Buffer.BlockCopy (frame.Array, frame.Offset, copy, 0, frame.Count);
+            resumeQueue.Add (copy);
+        }
+
         void Tick () {
+            if (snapshot.EndTrailingIfDue (Now)) Reconcile ($"no Resumed event {ResumeSnapshot.TrailingSeconds:0.#} s after the fallback");
+            if (IsResuming) {
+                TickResume ();
+                return;
+            }
+            if (suspendedAt.Count > 0) ConfirmOverdueSuspensions ();
             if (voiceGrants.Count > 0) ExpireVoiceGrants ();
             if (datagrams != null) {
                 DatagramConnector.Pump ();
                 datagrams?.Tick ();
             }
             if (client == null || State < RoomState.Connected || PingInterval <= 0f) return;
-            if (Time.realtimeSinceStartup < nextPingAt) return;
+            if (Now < nextPingAt) return;
             // A lost pong should not stall the probe forever; re-arm after two intervals.
-            if (pingInFlight && Time.realtimeSinceStartup < nextPingAt + PingInterval) return;
-            pingSentAt = NowMs;
+            if (pingInFlight && Now < nextPingAt + PingInterval) return;
+            pingSentAt = LocalMs;
             pingInFlight = true;
-            nextPingAt = Time.realtimeSinceStartup + PingInterval;
+            nextPingAt = Now + PingInterval;
             Send (PingRequest.Encode (LocalPlayer.Id, pingSentAt, SendRttInPings ? LastRoundTrip : -1));
         }
 
+        /// <summary>
+        /// A player still seated after the relay's resume window (plus slack for the PlayerLeft) is back: the relay drops
+        /// anyone who has not resumed by then. Their Resumed went out while we were away ourselves.
+        /// </summary>
+        void ConfirmOverdueSuspensions () {
+            List<ushort> due = null;
+            foreach (var pair in suspendedAt) {
+                if (!SuspensionOver (pair.Value, Now, resumeWindowMs)) continue;
+                if (due == null) due = new List<ushort> ();
+                due.Add (pair.Key);
+            }
+            if (due == null) return;
+            foreach (var id in due) {
+                var player = GetPlayer (id);
+                if (player == null) suspendedAt.Remove (id);
+                else ConfirmBack (player, "still seated after the resume window");
+            }
+        }
+
+        internal static bool SuspensionOver (float suspendedAt, float now, int resumeWindowMs) =>
+            now - suspendedAt >= resumeWindowMs / 1000f + SuspendedLeaveSlackSeconds;
+
+        /// <summary>Live traffic sent by a player we took for away (not a snapshot replay) proves they are back.</summary>
+        void HeardFrom (ushort playerId) {
+            if (playerId == 0 || suspendedAt.Count == 0 || IsResuming || snapshot.Open) return;
+            if (!suspendedAt.ContainsKey (playerId)) return;
+            var player = GetPlayer (playerId);
+            if (player != null && player != LocalPlayer) ConfirmBack (player, "live traffic");
+        }
+
+        void ConfirmBack (Player player, string why) {
+            suspendedAt.Remove (player.Id);
+            if (player.IsConnected) return;
+            SyncVerseLog.Info ($"Room: {player} is back ({why})");
+            player.IsConnected = true;
+            OnPlayerConnectionChanged?.Invoke (player, true);
+        }
+
         void HandlePong (PongResponse pong) {
+            Heard (pong.ServerTime);
             if (!pingInFlight || pong.ClientTime != pingSentAt) return;
             pingInFlight = false;
-            int rtt = (int) unchecked (NowMs - pong.ClientTime);
+            int rtt = (int) unchecked (LocalMs - pong.ClientTime);
             if (rtt < 0 || rtt > 60_000) return;
             LastRoundTrip = rtt;
             Ping = Ping < 0 ? rtt : Mathf.RoundToInt (Ping * 0.7f + rtt * 0.3f);
@@ -323,7 +700,7 @@ namespace SyncVerse {
             // Server "now" ≈ its stamp plus half the trip back. The sample with the smallest round trip has the
             // smallest asymmetry error, so prefer it (NTP style); let the bar creep up so a worse network still updates.
             uint estimate = unchecked (pong.ServerTime + (uint) (rtt / 2));
-            uint offset = unchecked (estimate - NowMs);
+            uint offset = unchecked (estimate - LocalMs);
             if (!HasServerTime || rtt <= bestRttMs + 2) {
                 serverTimeOffset = offset;
                 bestRttMs = rtt;
@@ -350,7 +727,7 @@ namespace SyncVerse {
             }
             uint id = ++nextVoiceGrantId;
             if (id == 0) id = ++nextVoiceGrantId;
-            voiceGrants[id] = new PendingVoiceGrant { Callback = onResult, Deadline = Time.realtimeSinceStartup + Mathf.Max (0.1f, timeoutSeconds) };
+            voiceGrants[id] = new PendingVoiceGrant { Callback = onResult, Deadline = Now + Mathf.Max (0.1f, timeoutSeconds) };
             Send (VoiceGrantRequest.Encode (LocalPlayer.Id, id));
         }
 
@@ -363,7 +740,7 @@ namespace SyncVerse {
         }
 
         void ExpireVoiceGrants () {
-            float now = Time.realtimeSinceStartup;
+            float now = Now;
             List<uint> expired = null;
             foreach (var pair in voiceGrants) if (now >= pair.Value.Deadline) (expired ??= new List<uint> ()).Add (pair.Key);
             if (expired == null) return;
@@ -440,12 +817,118 @@ namespace SyncVerse {
         /// <summary>
         /// Master client only (server 0.3.0+, feature "setMasterClient"): makes <paramref name="player"/> the master client.
         /// <see cref="OnMasterClientChanged"/> fires on every client, this one included, when the server confirms.
+        /// Does nothing (logs an error) when the server does not advertise the feature, or when the target is reconnecting
+        /// (<see cref="Player.IsConnected"/> false; the server would answer InvalidTarget).
         /// </summary>
         public void SetMasterClient (Player player) {
             if (!RequireJoined ("SetMasterClient") || player == null) return;
+            if (!HasFeature ("setMasterClient")) { SyncVerseLog.Error ("Room: this server does not support SetMasterClient"); return; }
             if (!IsMasterClient) { SyncVerseLog.Error ("Room: only the master client can choose a new master client"); return; }
             if (player == LocalPlayer) return;
+            if (!player.IsConnected) { SyncVerseLog.Error ($"Room: {player} is reconnecting and cannot become master client"); return; }
             Send (SetMasterClientRequest.Encode (LocalPlayer.Id, player.Id));
+        }
+
+        // ---- server-held tokens (CONTRACT §2.15) -------------------------------------
+
+        /// <summary>Holder id meaning "whoever is master client" (bots it runs, told apart by the holder key).</summary>
+        public const ushort TokenHolderMaster = TokenEvent.HolderMaster;
+
+        /// <summary>
+        /// Master client only, feature "token": creates or re-arms token <paramref name="tokenId"/>. <paramref name="deadlineServerMs"/>
+        /// is on <see cref="ServerTimeMs"/> (0 = disarmed). A pass that arrives less than <paramref name="catchGraceMs"/> before
+        /// the deadline moves it out by the missing time, at most <paramref name="maxExtendMs"/> in total per arm.
+        /// Returns false when not sent; the server's answer comes as <see cref="OnTokenEvent"/> (Set, or Rejected to you).
+        /// </summary>
+        public bool TokenSet (ushort tokenId, ushort holderId, string holderKey, uint deadlineServerMs, ushort catchGraceMs, ushort maxExtendMs) {
+            if (!RequireToken ("TokenSet")) return false;
+            if (!IsMasterClient) { SyncVerseLog.Error ("Room: only the master client can set tokens"); return false; }
+            Send (TokenSetRequest.Encode (LocalPlayer.Id, tokenId, holderId, holderKey, deadlineServerMs, catchGraceMs, maxExtendMs));
+            return true;
+        }
+
+        /// <summary>Master client only: deletes the token (<see cref="TokenEventKind.Removed"/>).</summary>
+        public bool TokenRemove (ushort tokenId) {
+            return TokenSet (tokenId, 0, string.Empty, 0, 0, 0);
+        }
+
+        /// <summary>
+        /// Passes the token you hold (or, as master client, one held by <see cref="TokenHolderMaster"/>) to
+        /// <paramref name="toPlayerId"/> / <paramref name="toKey"/>. <paramref name="fromKey"/> must equal the current holder key.
+        /// The server alone decides: <see cref="OnTokenEvent"/> Pass for everyone, or Rejected to you (too late, not yours, ...).
+        /// </summary>
+        public bool TokenPass (ushort tokenId, string fromKey, ushort toPlayerId, string toKey) {
+            if (!RequireToken ("TokenPass")) return false;
+            Send (TokenPassRequest.Encode (LocalPlayer.Id, tokenId, fromKey, toPlayerId, toKey));
+            return true;
+        }
+
+        bool RequireToken (string what) {
+            if (!RequireJoined (what)) return false;
+            if (HasFeature ("token")) return true;
+            SyncVerseLog.Error ($"Room: {what}: this server has no server-held tokens (feature \"token\")");
+            return false;
+        }
+
+        void HandleTokenEvent (TokenEvent e) {
+            Heard (e.ServerTime);
+            // Every token event while filtering marks the token as live, so the deferred reconcile keeps tokens set since.
+            if (snapshot.Filtering && e.Kind != TokenEventKind.Removed && e.Kind != TokenEventKind.Rejected) snapshot.SeenTokens.Add (e.TokenId);
+            if (e.Kind == TokenEventKind.Pass) HeardFrom (e.OwnerId);
+            tokens.TryGetValue (e.TokenId, out var t);
+            switch (e.Kind) {
+                case TokenEventKind.Removed:
+                    tokens.Remove (e.TokenId);
+                    break;
+                case TokenEventKind.Rejected:
+                    // Carries the token's current state, unless the token does not exist.
+                    if (t != null) Apply (t, e);
+                    break;
+                default:
+                    if (t == null) tokens[e.TokenId] = t = new TokenState { TokenId = e.TokenId };
+                    Apply (t, e);
+                    break;
+            }
+            OnTokenEvent?.Invoke (e);
+        }
+
+        static void Apply (TokenState t, TokenEvent e) {
+            t.HolderId = e.HolderId;
+            t.HolderKey = e.HolderKey ?? string.Empty;
+            t.Deadline = e.Deadline;
+        }
+
+        void HandleRtt (PlayerRttEvent e) {
+            foreach (var r in e.Rtts) {
+                var player = GetPlayer (r.PlayerId);
+                if (player != null) player.ServerRtt = r.RttMs;
+            }
+            OnPlayerRttUpdated?.Invoke ();
+        }
+
+        void HandlePlayerConnection (PlayerConnectionEvent e) {
+            if (e.PlayerId == LocalPlayer.Id && LocalPlayer.Id != 0) {
+                if (e.State != PlayerConnectionState.Resumed) return;
+                switch (snapshot.OwnResumed ()) {
+                    case ResumeSnapshot.Close.Complete: FinishResume (true); break;
+                    case ResumeSnapshot.Close.Late:
+                        Reconcile ("our Resumed event came after the fallback closed the snapshot");
+                        break;
+                    default:
+                        SyncVerseLog.Warning ($"Room: Resumed event for us while not resuming (resuming={IsResuming}); ignoring it");
+                        break;
+                }
+                return;
+            }
+            var player = GetPlayer (e.PlayerId);
+            if (player == null) return;
+            bool connected = e.State == PlayerConnectionState.Resumed;
+            if (connected) suspendedAt.Remove (player.Id);
+            else suspendedAt[player.Id] = Now;
+            if (player.IsConnected == connected) return;
+            player.IsConnected = connected;
+            if (!connected) player.ServerRtt = -1;
+            OnPlayerConnectionChanged?.Invoke (player, connected);
         }
 
         /// <summary>Master client only.</summary>
@@ -472,6 +955,7 @@ namespace SyncVerse {
             uint viewId = ViewIds.Make (LocalPlayer.Id, nextViewIndex++);
             var dataSeg = data == null ? default : new ArraySegment<byte> (data);
             var go = Spawn (prefab, position, rotation, viewId, LocalPlayer, ownership, data, prefabName);
+            if (IsResuming) spawnedWhileResuming.Add (viewId);
             Send (InstantiateMessage.Encode (LocalPlayer.Id, viewId, ownership, prefabName, position, rotation, dataSeg));
             return go;
         }
@@ -537,7 +1021,7 @@ namespace SyncVerse {
         }
 
         internal void SendViewState (SyncVerseView view, bool reliable, ArraySegment<byte> payload) {
-            if (State != RoomState.Joined) return;
+            if (State != RoomState.Joined || IsResuming) return;
             var frame = ViewMessage.Encode (reliable ? RoomMessageType.Reliable : RoomMessageType.Unreliable, LocalPlayer.Id, view.ViewId, payload);
             // Each frame takes exactly one path: the side channel when it is up and the frame fits, else the WebSocket.
             if (!reliable && datagrams != null && datagrams.TrySend (frame)) return;
@@ -547,7 +1031,7 @@ namespace SyncVerse {
         void StartDatagrams () {
             StopDatagrams ();
             if (!UseDatagrams) return;
-            datagrams = new DatagramLink (DatagramConnector, Info.Server, (id) => Send (DatagramBindRequest.Encode (LocalPlayer.Id, id)), () => Time.realtimeSinceStartupAsDouble);
+            datagrams = new DatagramLink (DatagramConnector, Info.Server, (id) => Send (DatagramBindRequest.Encode (LocalPlayer.Id, id)), clock ?? (() => Time.realtimeSinceStartupAsDouble));
             datagrams.OnFrame += HandleData;
             datagrams.OnTransportChanged += (t, why) => OnTransportChanged?.Invoke (t, why);
             datagrams.Start ();
@@ -610,6 +1094,7 @@ namespace SyncVerse {
         // ---- receiving -------------------------------------------------------------
 
         void HandleData (ArraySegment<byte> data) {
+            snapshot.Frame (Now);
             RoomMessage msg;
             try {
                 msg = RoomMessage.Decode (data);
@@ -620,7 +1105,8 @@ namespace SyncVerse {
             try {
                 Dispatch (msg);
             } catch (Exception ex) {
-                Debug.LogException (ex);
+                if (opener != null) throw; // tests see the real failure (Debug.LogException needs the engine)
+                LogException (ex);
             }
         }
 
@@ -634,10 +1120,17 @@ namespace SyncVerse {
                 case VoiceGrantResponse grant: HandleVoiceGrant (grant); return;
                 case DatagramBindResponse bind: datagrams?.HandleBindResponse (bind); return;
                 case JoinAsPlayerResponse res: HandleJoinResponse (res); return;
+                case ResumeResponse res: HandleResumeResponse (res); return;
+                case PlayerConnectionEvent e: HandlePlayerConnection (e); return;
+                case TokenEvent e: HandleTokenEvent (e); return;
+                case PlayerRttEvent e: HandleRtt (e); return;
                 case PlayerJoinedEvent e: HandlePlayerJoined (e); return;
                 case PlayerLeftEvent e: HandlePlayerLeft (e); return;
                 case PropsUpdatedEvent e: HandlePropsUpdated (e); return;
-                case MasterClientChangedEvent e: HandleMasterChanged (e.NewMasterId); return;
+                case MasterClientChangedEvent e:
+                    snapshot.MasterChanged ();
+                    HandleMasterChanged (e.NewMasterId);
+                    return;
                 case RoomOptionsChangedEvent e:
                     IsOpen = e.IsOpen;
                     IsVisible = e.IsVisible;
@@ -651,6 +1144,7 @@ namespace SyncVerse {
                     HandleError (e);
                     return;
                 case KickedEvent e:
+                    kickedOut = true;
                     SyncVerseLog.Warning ($"Room: kicked by the master client (reason {e.Reason}, rejoin blocked {e.RejoinBlockedSeconds} s)");
                     OnKickedByMaster?.Invoke (GetPlayer (e.KickerId), e.Reason, e.RejoinBlockedSeconds);
                     return;
@@ -680,6 +1174,7 @@ namespace SyncVerse {
             }
             switch (e.Code) {
                 case RoomErrorCode.Kicked:
+                    kickedOut = true;
                     LastError = e.Code;
                     LastErrorMessage = e.Message;
                     SyncVerseLog.Warning ($"Room: kicked: {e.Message}");
@@ -732,6 +1227,14 @@ namespace SyncVerse {
             IsVisible = res.IsVisible;
             MasterClient = GetPlayer (res.MasterClientId);
             Info.PlayerCount = players.Count;
+            if (res.Extra != null) {
+                features = new HashSet<string> (res.Extra.Features);
+                resumeCredential = res.Extra.ResumeCredential;
+                resumeWindowMs = string.IsNullOrEmpty (resumeCredential) ? 0 : res.Extra.ResumeWindowMs;
+            } else {
+                resumeCredential = string.Empty;
+                resumeWindowMs = 0;
+            }
             State = RoomState.Joined;
             SyncVerseLog.Info ($"Room: joined as {LocalPlayer}, master is {MasterClient}");
             OnJoined?.Invoke ();
@@ -739,6 +1242,22 @@ namespace SyncVerse {
         }
 
         void HandlePlayerJoined (PlayerJoinedEvent e) {
+            if (snapshot.Filtering) {
+                snapshot.SeenPlayers.Add (e.OwnerId);
+                var known = GetPlayer (e.OwnerId);
+                if (known != null) {
+                    var delta = new StringDictionary ();
+                    foreach (var pair in e.Props) if (!known.Props.TryGetValue (pair.Key, out var old) || old != pair.Value) delta[pair.Key] = pair.Value;
+                    foreach (var pair in known.Props) if (!e.Props.ContainsKey (pair.Key)) delta[pair.Key] = string.Empty;
+                    // Away before our drop: the replay does not say whether they are back (see suspendedAt).
+                    if (!known.IsConnected && !suspendedAt.ContainsKey (known.Id)) suspendedAt[known.Id] = Now;
+                    if (delta.Count > 0) {
+                        known.Props.Merge (delta);
+                        OnPlayerPropsChanged?.Invoke (known, delta);
+                    }
+                    return;
+                }
+            }
             if (players.ContainsKey (e.OwnerId)) {
                 SyncVerseLog.Warning ($"Room: player {e.OwnerId} joined twice?");
                 return;
@@ -753,8 +1272,14 @@ namespace SyncVerse {
 
         void HandlePlayerLeft (PlayerLeftEvent e) {
             var player = GetPlayer (e.OwnerId);
-            if (player == null) return;
-            players.Remove (e.OwnerId);
+            if (player == null || player == LocalPlayer) return;
+            RemovePlayer (player);
+        }
+
+        void RemovePlayer (Player player) {
+            players.Remove (player.Id);
+            suspendedAt.Remove (player.Id);
+            player.IsConnected = false;
             Info.PlayerCount = players.Count;
             // Views they still own go away (the server pruned them too).
             foreach (var view in new List<SyncVerseView> (views.Values)) {
@@ -802,6 +1327,19 @@ namespace SyncVerse {
         }
 
         void HandleInstantiate (InstantiateMessage e) {
+            if (snapshot.Filtering) {
+                snapshot.SeenViews.Add (e.ViewId);
+                if (views.TryGetValue (e.ViewId, out var existing) && existing != null) {
+                    // Already here from before the drop: only the owner may have changed (header ownerId = current owner).
+                    if (existing.OwnerId != e.OwnerId) {
+                        var previous = existing.Owner;
+                        var newOwner = e.OwnerId == LocalPlayer.Id ? LocalPlayer : GetPlayer (e.OwnerId);
+                        existing.SetOwner (newOwner, e.OwnerId);
+                        OnOwnershipChanged?.Invoke (existing, previous, newOwner);
+                    }
+                    return;
+                }
+            }
             if (views.ContainsKey (e.ViewId)) {
                 SyncVerseLog.Warning ($"Room: view {e.ViewId} instantiated twice, ignoring");
                 return;
@@ -822,6 +1360,8 @@ namespace SyncVerse {
 
         void HandleViewMessage (ViewMessage e) {
             if (!views.TryGetValue (e.ViewId, out var view) || view == null) return;
+            // The resume snapshot replays the last state of every view, ours included; ours is newer locally.
+            if (snapshot.Filtering && view.IsMine && e.Type != RoomMessageType.Destroy) return;
             switch (e.Type) {
                 case RoomMessageType.Destroy:
                     views.Remove (e.ViewId);
@@ -829,12 +1369,16 @@ namespace SyncVerse {
                     return;
                 case RoomMessageType.Unreliable:
                 case RoomMessageType.Reliable:
+                    HeardFrom (e.OwnerId);
                     view.ReceiveState (e.Payload, new SyncVerseMessageInfo (GetPlayer (e.OwnerId), view, Time.time));
                     return;
             }
         }
 
         void HandleRpc (RpcMessage e) {
+            // Buffered RPCs in a resume snapshot for views we already had were applied before the drop.
+            if (snapshot.DropsReplayedRpc (e.ViewId, e.IsBuffered)) return;
+            if (!snapshot.Open) HeardFrom (e.OwnerId);
             if (!views.TryGetValue (e.ViewId, out var view) || view == null) {
                 SyncVerseLog.Warning ($"Room: RPC '{e.Method}' for unknown view {e.ViewId}");
                 return;
@@ -849,5 +1393,38 @@ namespace SyncVerse {
             var sender = e.OwnerId == LocalPlayer.Id && LocalPlayer.Id != 0 ? LocalPlayer : GetPlayer (e.OwnerId);
             RpcDispatcher.Invoke (view, e.Method, args, new SyncVerseMessageInfo (sender, view, Time.time));
         }
+    }
+
+    /// <summary>Opens a room socket; the callbacks fire on the main thread.</summary>
+    internal delegate IRoomSocket SocketOpener (string url, Action onConnect, Action onDisconnect, Action<ArraySegment<byte>> onData);
+
+    /// <summary>What the room needs from its socket (a seam so the replay rules are testable without a network).</summary>
+    internal interface IRoomSocket {
+        void Send (ArraySegment<byte> frame);
+        /// <summary>Stops delivering events (the runner no longer pumps it).</summary>
+        void Release ();
+        void Disconnect ();
+    }
+
+    sealed class WebSocketLink : IRoomSocket {
+        readonly SimpleWebClient c;
+
+        WebSocketLink (SimpleWebClient c) { this.c = c; }
+
+        public static IRoomSocket Open (string url, Action onConnect, Action onDisconnect, Action<ArraySegment<byte>> onData) {
+            var tcp = new TcpConfig (noDelay: true, sendTimeout: 5000, receiveTimeout: 0);
+            var c = SimpleWebClient.Create (Protocol.MaxFrameSize, 500, tcp);
+            c.onConnect += onConnect;
+            c.onDisconnect += onDisconnect;
+            c.onData += onData;
+            c.onError += (ex) => SyncVerseLog.Error ($"Room transport error: {ex.Message}");
+            SyncVerseRunner.Register (c);
+            c.Connect (new Uri (url));
+            return new WebSocketLink (c);
+        }
+
+        public void Send (ArraySegment<byte> frame) => c.Send (frame);
+        public void Release () => SyncVerseRunner.Unregister (c);
+        public void Disconnect () => c.Disconnect ();
     }
 }

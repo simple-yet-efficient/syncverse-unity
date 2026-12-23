@@ -153,6 +153,180 @@
       }
     },
     {
+      "name": "JoinAsPlayerRequest.Flags",
+      "hex": "010000000300426f62000003",
+      "decoded": {
+        "type": 1,
+        "ownerId": 0,
+        "name": "Bob",
+        "props": {},
+        "flags": 3
+      }
+    },
+    {
+      "name": "JoinAsPlayerResponse.Extra",
+      "hex": "1100070000000100010100000000020600726573756d650500746f6b656e0b0071383376456a5257654a418813",
+      "decoded": {
+        "type": 17,
+        "ownerId": 7,
+        "status": 0,
+        "masterClientId": 1,
+        "isOpen": true,
+        "isVisible": true,
+        "props": {},
+        "publicProps": {},
+        "extra": {
+          "features": [
+            "resume",
+            "token"
+          ],
+          "resumeCredential": "q83vEjRWeJA",
+          "resumeWindowMs": 5000
+        }
+      }
+    },
+    {
+      "name": "ResumeRequest",
+      "hex": "0e0007000b0071383376456a5257654a41",
+      "decoded": {
+        "type": 14,
+        "ownerId": 7,
+        "credential": "q83vEjRWeJA"
+      }
+    },
+    {
+      "name": "ResumeResponse",
+      "hex": "1500070000070001000100020066650600313233343536010003006d617005006172656e61080041414543417751468813",
+      "decoded": {
+        "type": 21,
+        "ownerId": 7,
+        "status": 0,
+        "masterClientId": 7,
+        "isOpen": true,
+        "isVisible": false,
+        "props": {
+          "fe": "123456"
+        },
+        "publicProps": {
+          "map": "arena"
+        },
+        "credential": "AAECAwQF",
+        "resumeWindowMs": 5000
+      }
+    },
+    {
+      "name": "ResumeResponse.Denied",
+      "hex": "1500000002000000000000000000000000",
+      "decoded": {
+        "type": 21,
+        "ownerId": 0,
+        "status": 2,
+        "masterClientId": 0,
+        "isOpen": false,
+        "isVisible": false,
+        "props": {},
+        "publicProps": {},
+        "credential": "",
+        "resumeWindowMs": 0
+      }
+    },
+    {
+      "name": "PlayerConnectionEvent.Suspended",
+      "hex": "2c00030000",
+      "decoded": {
+        "type": 44,
+        "ownerId": 3,
+        "state": 0
+      }
+    },
+    {
+      "name": "PlayerConnectionEvent.Resumed",
+      "hex": "2c00030001",
+      "decoded": {
+        "type": 44,
+        "ownerId": 3,
+        "state": 1
+      }
+    },
+    {
+      "name": "TokenSet",
+      "hex": "0f0001000100ffff0700626f743a52657800286bee96002c01",
+      "decoded": {
+        "type": 15,
+        "ownerId": 1,
+        "tokenId": 1,
+        "holderId": 65535,
+        "holderKey": "bot:Rex",
+        "deadline": 4000000000,
+        "catchGraceMs": 150,
+        "maxExtendMs": 300
+      }
+    },
+    {
+      "name": "TokenPass",
+      "hex": "10000200010002007032030002007033",
+      "decoded": {
+        "type": 16,
+        "ownerId": 2,
+        "tokenId": 1,
+        "fromKey": "p2",
+        "toPlayerId": 3,
+        "toKey": "p3"
+      }
+    },
+    {
+      "name": "TokenEvent.Pass",
+      "hex": "2d0002000200010003000200703302000200703240e20100e8f70100",
+      "decoded": {
+        "type": 45,
+        "ownerId": 2,
+        "kind": 2,
+        "reason": 0,
+        "tokenId": 1,
+        "holderId": 3,
+        "holderKey": "p3",
+        "fromId": 2,
+        "fromKey": "p2",
+        "serverTime": 123456,
+        "deadline": 129000
+      }
+    },
+    {
+      "name": "TokenEvent.Rejected",
+      "hex": "2d0002000303010002000200703202000200703240e20100e8f70100",
+      "decoded": {
+        "type": 45,
+        "ownerId": 2,
+        "kind": 3,
+        "reason": 3,
+        "tokenId": 1,
+        "holderId": 2,
+        "holderKey": "p2",
+        "fromId": 2,
+        "fromKey": "p2",
+        "serverTime": 123456,
+        "deadline": 129000
+      }
+    },
+    {
+      "name": "PlayerRttEvent",
+      "hex": "2e0000000201002a0003003601",
+      "decoded": {
+        "type": 46,
+        "ownerId": 0,
+        "rtts": [
+          {
+            "playerId": 1,
+            "rttMs": 42
+          },
+          {
+            "playerId": 3,
+            "rttMs": 310
+          }
+        ]
+      }
+    },
+    {
       "name": "KickedEvent",
       "hex": "2b0001000258020000",
       "decoded": {
