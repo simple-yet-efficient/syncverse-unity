@@ -31,6 +31,23 @@ namespace SyncVerse.Tests {
         }
 
         [Test]
+        public void LiveTrafficCannotHoldItOpenForever () {
+            // The snapshot is in; our Resumed event never comes, and view states arrive every 50 ms.
+            var s = Begun ();
+            float t = At;
+            while (t < At + ResumeSnapshot.MaxOpenSeconds - 0.1f) {
+                t += 0.05f;
+                s.Frame (t);
+                Assert.IsFalse (s.FallbackDue (t), $"open at +{t - At:0.00} s");
+            }
+            s.Frame (At + ResumeSnapshot.MaxOpenSeconds);
+            Assert.IsFalse (s.IdleOverdue (At + ResumeSnapshot.MaxOpenSeconds), "never idle");
+            Assert.IsTrue (s.FallbackDue (At + ResumeSnapshot.MaxOpenSeconds), "bounded by age");
+            s.CloseByFallback (At + ResumeSnapshot.MaxOpenSeconds);
+            Assert.AreEqual (ResumeSnapshot.Close.Late, s.OwnResumed (), "a Resumed after it prunes nothing");
+        }
+
+        [Test]
         public void NoFallbackWithoutASnapshot () {
             var s = new ResumeSnapshot ();
             Assert.IsFalse (s.IdleOverdue (200f), "before the ResumeResponse");

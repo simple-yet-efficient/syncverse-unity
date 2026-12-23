@@ -366,8 +366,11 @@ namespace SyncVerse {
             if (client != null) {
                 // An attempt is in flight. One that never gets anywhere must not keep us here forever.
                 if (!snapshot.Open && Time.realtimeSinceStartup >= resumeDeadline + 2f) GiveUpResume ("no answer");
-                else if (snapshot.IdleOverdue (Time.realtimeSinceStartup)) {
-                    SyncVerseLog.Warning ($"Room: resume snapshot idle for {ResumeFinishFallbackSeconds:0.#} s and no Resumed event; finishing the resume without pruning");
+                else if (snapshot.FallbackDue (Time.realtimeSinceStartup)) {
+                    string why = snapshot.IdleOverdue (Time.realtimeSinceStartup)
+                        ? $"idle for {ResumeFinishFallbackSeconds:0.#} s"
+                        : $"open for {ResumeSnapshot.MaxOpenSeconds:0.#} s with live traffic";
+                    SyncVerseLog.Warning ($"Room: resume snapshot {why} and no Resumed event; finishing the resume without pruning");
                     snapshot.CloseByFallback (Time.realtimeSinceStartup);
                     FinishResume (false);
                 }

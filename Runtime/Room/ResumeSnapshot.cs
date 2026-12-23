@@ -30,7 +30,17 @@ namespace SyncVerse {
         /// <summary>Snapshot frames are deduped against what we already had (Open or Trailing).</summary>
         public bool Filtering => Open || Trailing;
         public float LastFrameAt { get; private set; }
+        /// <summary>When the ResumeResponse opened it.</summary>
+        public float OpenedAt { get; private set; }
         float trailEndsAt;
+
+        /// <summary>
+        /// The most an open snapshot waits for our Resumed event (s). The server sends the whole snapshot in one write right
+        /// after the ResumeResponse, so it is in long before this; but once it is in, live traffic (view states, other
+        /// players' events) keeps arriving and would hold an idle-only close open for good, with our sends queued
+        /// (twoBombs, 23 Dec: the victim never heard its Resumed and stayed resuming; the master took them for away).
+        /// </summary>
+        public const float MaxOpenSeconds = 6f;
 
         /// <summary>How long after a fallback close trailing snapshot frames are still deduped.</summary>
         public const float TrailingSeconds = 5f;
@@ -45,6 +55,7 @@ namespace SyncVerse {
             Open = true;
             Trailing = false;
             LastFrameAt = now;
+            OpenedAt = now;
             SeenPlayers.Clear ();
             SeenViews.Clear ();
             SeenTokens.Clear ();
@@ -59,6 +70,12 @@ namespace SyncVerse {
 
         /// <summary>No snapshot frame for <see cref="SyncVerseRoom.ResumeFinishFallbackSeconds"/>: close it without pruning.</summary>
         public bool IdleOverdue (float now) => Open && now - LastFrameAt >= SyncVerseRoom.ResumeFinishFallbackSeconds;
+
+        /// <summary>Open for <see cref="MaxOpenSeconds"/> without our Resumed event, however busy the socket is.</summary>
+        public bool AgeOverdue (float now) => Open && now - OpenedAt >= MaxOpenSeconds;
+
+        /// <summary>Close it by the fallback now (no prune): idle, or open too long.</summary>
+        public bool FallbackDue (float now) => IdleOverdue (now) || AgeOverdue (now);
 
         public void CloseByFallback (float now) {
             Open = false;
